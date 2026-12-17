@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "cursor-ai-desktop": {
+      "command": "python3",
+      "args": [
+        "/home/evelofdex/Documents/Antigravity_things/creation-permanent/cursor-ai-agent-linux/mcp_server.py"
+      ]
+    }
+  }
+}

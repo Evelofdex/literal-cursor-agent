@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""Zero-dependency stdio MCP server exposing cursor-ai-agent desktop control tools.
+
+Allows an external AI agent (Antigravity, Claude, Cursor, etc.) to inspect and
+control the desktop directly without needing an extra LLM API key or 9Router.
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import socket
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from agent import config as agent_config
+from agent import win32_backend as wb
+from agent.bridge import PORT_FILE
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "cursor-ai-desktop", "version": "1.0.0"}
+DEFAULT_SHOT_PATH = "/tmp/cursor-ai-mcp-shot.png"
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "screen_info",
+        "description": "Get monitors, cursor position, active window, and open windows.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "screenshot",
+        "description": "Capture a monitor or screen region as PNG (returns MCP image + saved path).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "monitor": {"type": "integer", "description": "Monitor index (default: focused monitor)."},
+                "region": {
+                    "type": "object",
+                    "description": "Optional {x, y, w, h} in logical screen coordinates.",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "w": {"type": "integer"},
+                        "h": {"type": "integer"},
+                    },
+                    "required": ["x", "y", "w", "h"],
+                },
+                "max_width": {"type": "integer", "default": 1440, "description": "Downscale width if larger."},
+                "save_path": {"type": "string", "default": DEFAULT_SHOT_PATH},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "mouse_move",
+        "description": "Move the pointer to global coordinates (x, y).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "mouse_click",
+        "description": "Move to (x, y) and click a mouse button.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"},
+                "clicks": {"type": "integer", "default": 1, "minimum": 1, "maximum": 3},
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "mouse_drag",
+        "description": "Drag from (x1, y1) to (x2, y2).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x1": {"type": "integer"},
+                "y1": {"type": "integer"},
+                "x2": {"type": "integer"},
+                "y2": {"type": "integer"},
+                "button": {"type": "string", "enum": ["left", "right", "middle"], "default": "left"},
+            },
+            "required": ["x1", "y1", "x2", "y2"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "mouse_scroll",
+        "description": "Scroll at (x, y). Positive dy scrolls up, negative scrolls down.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "dy": {"type": "integer", "default": 0},
+                "dx": {"type": "integer", "default": 0},
+            },
+            "required": ["x", "y"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "type_text",
+        "description": "Type text at the current focus.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "delay_ms": {"type": "integer", "default": 4},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "press_hotkey",
+        "description": "Press a key or hotkey combo, e.g. 'ctrl+c', 'alt+tab', 'enter'.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"keys": {"type": "string"}},
+            "required": ["keys"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "window_action",
+        "description": "Focus, close, minimize, maximize, or restore a window by title/class/address.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["focus", "close", "minimize", "maximize", "restore"]},
+                "target": {"type": "string"},
+            },
+            "required": ["action", "target"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "clipboard",
+        "description": "Get or set clipboard text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["get", "set"]},
+                "text": {"type": "string", "default": ""},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _text_result(payload: Any) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]}
+
+
+def _bridge_call(payload: dict[str, Any], timeout: float = 10.0) -> dict[str, Any] | None:
+    try:
+        if not PORT_FILE.exists():
+            return None
+        port = int(PORT_FILE.read_text(encoding="utf-8").strip())
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            chunks: list[bytes] = []
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+                if b"\n" in data:
+                    break
+            raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
+            if not raw:
+                return None
+            return json.loads(raw.splitlines()[0])
+    except Exception:
+        return None
+
+
+def _capture_screenshot(args: dict[str, Any]) -> dict[str, Any]:
+    save_path = str(args.get("save_path") or DEFAULT_SHOT_PATH)
+    res = _bridge_call(
+        {
+            "cmd": "screenshot",
+            "monitor": args.get("monitor"),
+            "region": args.get("region"),
+            "max_width": args.get("max_width", 1440),
+            "save_path": save_path,
+        }
+    )
+    if res is not None and res.get("ok"):
+        png_bytes = Path(res["saved_path"]).read_bytes()
+        meta = {
+            "region": res["region"],
+            "image_size": res["image_size"],
+            "saved_path": res["saved_path"],
+        }
+        return {
+            "content": [
+                {"type": "image", "data": base64.b64encode(png_bytes).decode("ascii"), "mimeType": "image/png"},
+                {"type": "text", "text": json.dumps(meta, ensure_ascii=False)},
+            ]
+        }
+
+    mons = wb.get_monitors()
+    reg = args.get("region")
+    if isinstance(reg, dict):
+        rx, ry, rw, rh = int(reg["x"]), int(reg["y"]), max(1, int(reg["w"])), max(1, int(reg["h"]))
+    else:
+        mon_idx = args.get("monitor")
+        if mon_idx is not None and 0 <= int(mon_idx) < len(mons):
+            m = mons[int(mon_idx)]
+        else:
+            m = next((x for x in mons if x.get("focused")), mons[0])
+        rx, ry, rw, rh = int(m["x"]), int(m["y"]), int(m["logical_w"]), int(m["logical_h"])
+
+    img = wb.capture_region_mss(rx, ry, rw, rh)
+    max_w = int(args.get("max_width") or 1440)
+    if max_w > 0 and img.width > max_w:
+        nh = max(1, round(img.height * (max_w / img.width)))
+        img = img.resize((max_w, nh), Image.Resampling.LANCZOS)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(save_path).write_bytes(png_bytes)
+
+    meta = {
+        "region": {"x": rx, "y": ry, "w": rw, "h": rh},
+        "image_size": {"w": img.width, "h": img.height},
+        "saved_path": save_path,
+    }
+    return {
+        "content": [
+            {"type": "image", "data": base64.b64encode(png_bytes).decode("ascii"), "mimeType": "image/png"},
+            {"type": "text", "text": json.dumps(meta, ensure_ascii=False)},
+        ]
+    }
+
+
+def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if name == "screen_info":
+        return _text_result(
+            {
+                "monitors": wb.get_monitors(),
+                "cursor_pos": list(wb.get_cursor_pos()),
+                "active_window": wb.get_active_window(),
+                "windows": wb.get_windows(),
+            }
+        )
+    if name == "screenshot":
+        return _capture_screenshot(args)
+    if name == "mouse_move":
+        x, y = int(args["x"]), int(args["y"])
+        res = _bridge_call({"cmd": "move_cursor", "x": x, "y": y, "move_physical": True})
+        if res is not None and res.get("ok"):
+            return _text_result({"ok": True, "pos": [x, y]})
+        wb.move_pointer(x, y)
+        return _text_result({"ok": True, "pos": [x, y]})
+    if name == "mouse_click":
+        x, y = int(args["x"]), int(args["y"])
+        btn = str(args.get("button", "left"))
+        clicks = int(args.get("clicks", 1))
+        res = _bridge_call({"cmd": "mouse_click", "x": x, "y": y, "button": btn, "clicks": clicks})
+        if res is not None and res.get("ok"):
+            return _text_result(res)
+        wb.click_pointer(x, y, button=btn, clicks=clicks)
+        return _text_result({"ok": True, "x": x, "y": y, "button": btn, "clicks": clicks})
+    if name == "mouse_drag":
+        x1, y1 = int(args["x1"]), int(args["y1"])
+        x2, y2 = int(args["x2"]), int(args["y2"])
+        btn = str(args.get("button", "left"))
+        res = _bridge_call({"cmd": "mouse_drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "button": btn})
+        if res is not None and res.get("ok"):
+            return _text_result(res)
+        wb.drag_pointer(x1, y1, x2, y2, button=btn)
+        return _text_result({"ok": True})
+    if name == "mouse_scroll":
+        x, y = int(args["x"]), int(args["y"])
+        dy = int(args.get("dy", 0))
+        dx = int(args.get("dx", 0))
+        res = _bridge_call({"cmd": "mouse_scroll", "x": x, "y": y, "dy": dy, "dx": dx})
+        if res is not None and res.get("ok"):
+            return _text_result(res)
+        wb.scroll_pointer(x, y, dy, dx=dx)
+        return _text_result({"ok": True})
+    if name == "type_text":
+        wb.send_unicode_text(str(args["text"]), delay_ms=int(args.get("delay_ms", 4)))
+        return _text_result({"ok": True, "length": len(str(args["text"]))})
+    if name == "press_hotkey":
+        wb.send_vk_hotkey(str(args["keys"]))
+        return _text_result({"ok": True, "keys": str(args["keys"])})
+    if name == "window_action":
+        act = str(args["action"])
+        target = str(args["target"])
+        if act == "focus":
+            ok = wb.focus_window(target)
+        elif act == "close":
+            ok = wb.close_window(target)
+        else:
+            ok = wb.show_window_state(target, act)
+        return _text_result({"ok": ok, "action": act, "target": target})
+    if name == "clipboard":
+        act = str(args["action"])
+        if act == "get":
+            ok, text, err = wb.clipboard_get()
+            return _text_result({"ok": ok, "text": text, "error": err})
+        ok, err = wb.clipboard_set(str(args.get("text", "")))
+        return _text_result({"ok": ok, "error": err})
+    raise ValueError(f"Unknown tool: {name}")
+
+
+def _send(obj: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _write_mcp_status(connected: bool, client_name: str, last_tool: str = "", connected_at: float = 0.0) -> None:
+    try:
+        cdir = agent_config.get_mcp_clients_dir()
+        client_file = cdir / f"{os.getpid()}.json"
+        if not connected:
+            if client_file.exists():
+                client_file.unlink()
+            return
+        cdir.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        payload = {
+            "pid": os.getpid(),
+            "client": client_name,
+            "last_tool": last_tool,
+            "connected_at": connected_at or now,
+            "last_seen": now,
+        }
+        tmp = client_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(client_file)
+    except Exception:
+        pass
+
+
+def main() -> None:
+    wb.enable_dpi_awareness()
+    client_name = "MCP Client"
+    last_tool = ""
+    connected_at = time.time()
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+            req_id = req.get("id")
+            method = req.get("method", "")
+            params = req.get("params") or {}
+
+            # Notifications have no id and expect no response.
+            if req_id is None:
+                continue
+
+            try:
+                if method == "initialize":
+                    ci = params.get("clientInfo") or {}
+                    if isinstance(ci, dict) and ci.get("name"):
+                        ver = str(ci.get("version") or "").strip()
+                        client_name = f"{ci['name']} {ver}".strip() if ver else str(ci["name"])
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    result: Any = {
+                        "protocolVersion": PROTOCOL_VERSION,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": SERVER_INFO,
+                    }
+                elif method == "ping":
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    result = {}
+                elif method == "tools/list":
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    result = {"tools": TOOLS}
+                elif method == "tools/call":
+                    tool_name = str(params.get("name", ""))
+                    tool_args = dict(params.get("arguments") or {})
+                    last_tool = tool_name
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    result = _call_tool(tool_name, tool_args)
+                else:
+                    _send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+                    continue
+
+                _send({"jsonrpc": "2.0", "id": req_id, "result": result})
+            except Exception as exc:
+                _send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)})}], "isError": True},
+                    }
+                )
+    finally:
+        _write_mcp_status(False, client_name, last_tool)
+
+
+if __name__ == "__main__":
+    main()
