@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import sys
 import time
 from typing import Any
@@ -122,7 +123,6 @@ class AiCursorIndicator(QWidget):
         wb.configure_overlay_window(self.windowTitle(), tx, ty, 24, 28)
         self._last_hypr_pos = (tx, ty)
         self._last_hypr_move_ts = time.monotonic()
-        self.setWindowOpacity(1.0)
 
     def sync(self) -> None:
         # Hide during screenshots (capture_hidden) and synthetic input (input_shield) so the 24x28
@@ -143,8 +143,6 @@ class AiCursorIndicator(QWidget):
         if not was_visible or (tx, ty) != (self.x(), self.y()):
             self.move(tx, ty)
         if not was_visible:
-            if not self._hypr_configured:
-                self.setWindowOpacity(0.0)
             self.show()
             if not self._hypr_configured:
                 QTimer.singleShot(15, self._configure_hyprland)
@@ -230,11 +228,13 @@ class OverlayCoordinator(QObject):
             bool(self.config.get("always_show_cursor", True)) or self.status != "idle"
         )
 
-    def open_control_center(self) -> None:
+    def open_control_center(self, activate: bool = True) -> None:
         self.control_win.load_from_config()
+        self.control_win.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not activate)
         self.control_win.show()
-        self.control_win.raise_()
-        self.control_win.activateWindow()
+        if activate:
+            self.control_win.raise_()
+            self.control_win.activateWindow()
 
     def _init_tray(self) -> None:
         menu = QMenu()
@@ -391,7 +391,9 @@ class OverlayCoordinator(QObject):
         self.bridge.shutdown()
         self.cursor_indicator.hide()
         self.tray.hide()
-        self.app.quit()
+        QTimer.singleShot(0, self.app.quit)
+        # Ensure the process never lingers as a zombie without PORT_FILE if Qt's loop stalls.
+        QTimer.singleShot(500, lambda: os._exit(0))
 
 
 def run_overlay_app(start_dismissed: bool = False) -> int:
@@ -407,6 +409,6 @@ def run_overlay_app(start_dismissed: bool = False) -> int:
     if start_dismissed:
         coord.dismiss_cursor()
     else:
-        coord.open_control_center()
+        coord.open_control_center(activate=False)
 
     return app.exec()
