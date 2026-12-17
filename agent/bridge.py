@@ -317,7 +317,7 @@ class AgentBridge:
             except Exception:
                 pass
         try:
-            if PORT_FILE.exists():
+            if PORT_FILE.exists() and PORT_FILE.read_text(encoding="utf-8").strip() == str(self._port):
                 PORT_FILE.unlink()
         except OSError:
             pass

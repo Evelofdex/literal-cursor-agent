@@ -148,12 +148,19 @@ class AiCursorIndicator(QWidget):
             self.show()
             if not self._hypr_configured:
                 QTimer.singleShot(15, self._configure_hyprland)
+            # Re-show after hide() (input_shield / capture_hide) can make the compositor
+            # re-map the window at its default position, while QWidget x()/y() still
+            # report stale coords. Forget the last pushed position and schedule a post-map
+            # Hyprland move so even stationary re-shows don't stay at compositor default.
+            self._last_hypr_pos = None
+            if self._hypr_configured:
+                QTimer.singleShot(25, lambda: wb.move_overlay_window(self.windowTitle(), int(self._state.render_x) - 2, int(self._state.render_y) - 2))
         elif self._hypr_configured:
             # Wayland ignores QWidget.move() on top-level windows; position via Hyprland's socket,
             # throttled to ~20 Hz while in flight to avoid flooding the compositor.
             last_pos = getattr(self, "_last_hypr_pos", None)
             now = time.monotonic()
-            if last_pos != (tx, ty) and (now - getattr(self, "_last_hypr_move_ts", 0.0) >= 0.05 or not self._state.in_flight):
+            if (last_pos is None or last_pos != (tx, ty)) and (now - getattr(self, "_last_hypr_move_ts", 0.0) >= 0.05 or not self._state.in_flight):
                 self._last_hypr_pos = (tx, ty)
                 self._last_hypr_move_ts = now
                 wb.move_overlay_window(self.windowTitle(), tx, ty)
