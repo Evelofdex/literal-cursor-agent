@@ -3,32 +3,12 @@ from __future__ import annotations
 import io
 import re
 import subprocess
-import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .win32_backend import find_tesseract
-
-_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
-
-_UIA_INTERACTIVE_CONTROLS = {
-    "ButtonControl",
-    "CheckBoxControl",
-    "ComboBoxControl",
-    "EditControl",
-    "HyperlinkControl",
-    "ListItemControl",
-    "MenuItemControl",
-    "RadioButtonControl",
-    "TabItemControl",
-    "TreeItemControl",
-    "SplitButtonControl",
-    "ToggleButton",
-}
+from .linux_backend import find_tesseract
 
 
 @dataclass
@@ -74,93 +54,6 @@ def _norm_box(
     return cx, cy, (nx1, ny1, max(nx1 + 1, nx2), max(ny1 + 1, ny2))
 
 
-def _collect_uia_elements(
-    origin_x: int,
-    origin_y: int,
-    logical_w: int,
-    logical_h: int,
-    budget_ms: int = 180,
-    max_nodes: int = 600,
-) -> list[UiElement]:
-    """Walk foreground Windows UI Automation tree on a COM-initialized thread."""
-    if sys.platform != "win32":
-        return []
-    try:
-        import uiautomation as auto  # type: ignore
-    except Exception:
-        return []
-
-    results: list[UiElement] = []
-    deadline = time.monotonic() + (budget_ms / 1000.0)
-    visited = 0
-
-    try:
-        with auto.UIAutomationInitializerInThread(debug=False):
-            fg = auto.GetForegroundControl()
-            root = fg if fg is not None else auto.GetRootControl()
-            if root is None:
-                return []
-            stack: list[tuple[Any, int]] = [(root, 0)]
-            while stack and visited < max_nodes and time.monotonic() < deadline:
-                node, depth = stack.pop()
-                visited += 1
-                if depth > 10:
-                    continue
-                try:
-                    if node.IsOffscreen:
-                        continue
-                except Exception:
-                    pass
-                try:
-                    ctype = str(getattr(node, "ControlTypeName", "") or "")
-                    rect = node.BoundingRectangle
-                except Exception:
-                    rect = None
-                    ctype = ""
-
-                if rect is not None and (ctype in _UIA_INTERACTIVE_CONTROLS):
-                    ew = int(rect.right - rect.left)
-                    eh = int(rect.bottom - rect.top)
-                    if ew >= 6 and eh >= 6:
-                        oversized = ew > logical_w * 0.65 and eh > logical_h * 0.65
-                        cx_abs = rect.left + ew * 0.5
-                        cy_abs = rect.top + eh * 0.5
-                        in_mon = (
-                            origin_x <= cx_abs < origin_x + logical_w
-                            and origin_y <= cy_abs < origin_y + logical_h
-                        )
-                        if in_mon and not oversized:
-                            label = str(getattr(node, "Name", "") or "").strip()
-                            if label:
-                                lx1 = max(0.0, float(rect.left - origin_x))
-                                ly1 = max(0.0, float(rect.top - origin_y))
-                                lx2 = min(float(logical_w), float(rect.right - origin_x))
-                                ly2 = min(float(logical_h), float(rect.bottom - origin_y))
-                                cx, cy, box = _norm_box(lx1, ly1, lx2, ly2, float(logical_w), float(logical_h))
-                                results.append(
-                                    UiElement(
-                                        id=0,
-                                        text=label[:48],
-                                        role=ctype.replace("Control", "").lower() or "control",
-                                        source="uia",
-                                        x=cx,
-                                        y=cy,
-                                        box=box,
-                                        confidence=100.0,
-                                    )
-                                )
-                try:
-                    children = node.GetChildren()
-                    for ch in reversed(children[:50]):
-                        stack.append((ch, depth + 1))
-                except Exception:
-                    pass
-    except Exception:
-        return results
-
-    return results
-
-
 def _collect_ocr_elements(rgb: Image.Image, max_ocr_width: int = 1280) -> list[UiElement]:
     tess = find_tesseract()
     if not tess:
@@ -182,7 +75,6 @@ def _collect_ocr_elements(rgb: Image.Image, max_ocr_width: int = 1280) -> list[U
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=5.0,
-            creationflags=_CREATE_NO_WINDOW,
         )
     except Exception:
         return []
@@ -292,13 +184,10 @@ def scan_ui_elements(
     logical_h: int,
     limit: int = 75,
 ) -> list[UiElement]:
-    """Scan Windows UI Automation interactive widgets and OCR text phrases in parallel on 0..1000 coords."""
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        fut_uia = pool.submit(_collect_uia_elements, origin_x, origin_y, logical_w, logical_h)
-        fut_ocr = pool.submit(_collect_ocr_elements, rgb)
-        uia_els = fut_uia.result()
-        ocr_els = fut_ocr.result()
-    return _merge_and_dedup(uia_els, ocr_els, limit=limit)
+    """Scan OCR text phrases on 0..1000 coords."""
+    del origin_x, origin_y, logical_w, logical_h
+    ocr_els = _collect_ocr_elements(rgb)
+    return _merge_and_dedup([], ocr_els, limit=limit)
 
 
 def draw_som_marks(im: Image.Image, elements: list[UiElement]) -> Image.Image:

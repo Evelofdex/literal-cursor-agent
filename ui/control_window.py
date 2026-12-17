@@ -473,7 +473,6 @@ class ControlWindow(QWidget):
         self._set_mode(str(cfg.get("control_mode") or "api"))
 
     def save_to_config(self) -> None:
-        self._coord.last_error = ""
         self._coord.bridge.handle_command(
             {
                 "cmd": "save_config",

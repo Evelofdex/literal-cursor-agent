@@ -23,7 +23,7 @@ from agent import llm as llm_mod
 from agent import packet_tracer as pt_mod
 from agent import perception as perc_mod
 from agent import runner as runner_mod
-from agent import win32_backend as wb
+from agent import linux_backend as lb
 import cli as cli_mod
 import run as run_mod
 
@@ -52,8 +52,6 @@ class TestRepoSyntaxAndCLI(unittest.TestCase):
             )
         self.assertEqual(cli_mod.build_command_payload(cli_mod.parse_args(["pause"])), {"cmd": "toggle_pause"})
         self.assertEqual(cli_mod.build_command_payload(cli_mod.parse_args(["halt"])), {"cmd": "stop"})
-        self.assertEqual(cli_mod.build_command_payload(cli_mod.parse_args(["demo"])), {"cmd": "demo"})
-        self.assertEqual(cli_mod.build_command_payload(cli_mod.parse_args(["demo-swarm"])), {"cmd": "demo_swarm"})
         self.assertEqual(
             cli_mod.build_command_payload(cli_mod.parse_args(["move", "420", "310", "--label", "Tes"])),
             {"cmd": "move_cursor", "x": 420, "y": 310, "label": "Tes"},
@@ -68,12 +66,12 @@ class TestRepoSyntaxAndCLI(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_windows_appdata_path_and_roundtrip(self) -> None:
+    def test_xdg_config_path_and_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fake_appdata = Path(tmp) / "Roaming"
-            with mock.patch.object(cfg_mod.sys, "platform", "win32"), mock.patch.dict(os.environ, {"APPDATA": str(fake_appdata)}):
+            fake_xdg = Path(tmp) / "xdg_config"
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(fake_xdg)}):
                 d = cfg_mod.get_config_dir()
-                self.assertEqual(d, fake_appdata / "cursor-ai-agent")
+                self.assertEqual(d, fake_xdg / "cursor-ai-agent")
 
             cfg_dir = Path(tmp) / "cfg"
             cfg_file = cfg_dir / "config.json"
@@ -89,59 +87,68 @@ class TestConfig(unittest.TestCase):
                 self.assertEqual(reloaded["model"], "google/gemini-2.5-flash")
 
 
-class TestWin32BackendHelpers(unittest.TestCase):
-    def test_to_sendinput_abs_single_and_multi_monitor(self) -> None:
-        nx, ny = wb.to_sendinput_abs(960, 540, 0, 0, 1920, 1080)
-        self.assertTrue(32700 <= nx <= 32850)
-        self.assertTrue(32700 <= ny <= 32850)
+class TestLinuxBackendHelpers(unittest.TestCase):
+    def test_parse_linux_hotkey_tokens(self) -> None:
+        mods, keys = lb.parse_linux_hotkey_tokens("ctrl+shift+6")
+        self.assertEqual(mods, [lb.LINUX_KEY_MAP["ctrl"], lb.LINUX_KEY_MAP["shift"]])
+        self.assertEqual(keys, [lb.LINUX_KEY_MAP["6"]])
 
-        lx, ly = wb.to_sendinput_abs(-1920, 0, -1920, 0, 3840, 1080)
-        self.assertGreaterEqual(lx, 0)
-        self.assertLess(lx, 40)
-        self.assertLess(ly, 100)
+        mods2, keys2 = lb.parse_linux_hotkey_tokens("ctrl+alt+space")
+        self.assertEqual(mods2, [lb.LINUX_KEY_MAP["ctrl"], lb.LINUX_KEY_MAP["alt"]])
+        self.assertEqual(keys2, [lb.LINUX_KEY_MAP["space"]])
 
-        rx, ry = wb.to_sendinput_abs(1919, 1079, -1920, 0, 3840, 1080)
-        self.assertGreater(rx, 65450)
-        self.assertLessEqual(rx, 65535)
-        self.assertGreater(ry, 65450)
-
-        cx, cy = wb.to_sendinput_abs(-5000, 99999, 0, 0, 1920, 1080)
-        self.assertEqual((cx, cy), (0, 65535))
-
-    def test_parse_hotkey_tokens(self) -> None:
-        mods, keys = wb.parse_hotkey_tokens("ctrl+shift+6")
-        self.assertEqual(len(mods), 2)
-        self.assertEqual(keys, [0x36])
-
-        mods2, keys2 = wb.parse_hotkey_tokens("ctrl+alt+space")
-        self.assertEqual(len(mods2), 2)
-        self.assertEqual(keys2, [0x20])
-
-        mods3, keys3 = wb.parse_hotkey_tokens("Return")
+        mods3, keys3 = lb.parse_linux_hotkey_tokens("Return")
         self.assertEqual(mods3, [])
-        self.assertEqual(keys3, [0x0D])
+        self.assertEqual(keys3, [lb.LINUX_KEY_MAP["return"]])
 
         with self.assertRaises(ValueError):
-            wb.parse_hotkey_tokens("ctrl+not_a_real_key_token")
+            lb.parse_linux_hotkey_tokens("ctrl+not_a_real_key_token")
 
-    def test_normalize_win_process_name(self) -> None:
-        self.assertEqual(wb.normalize_win_process_name("PacketTracer.exe"), "PacketTracer")
-        self.assertEqual(wb.normalize_win_process_name("packettracer8.exe"), "PacketTracer")
-        self.assertEqual(wb.normalize_win_process_name("Notepad.exe"), "notepad")
-        self.assertEqual(wb.normalize_win_process_name(""), "unknown")
+    def test_lua_str_escaping(self) -> None:
+        self.assertEqual(lb._lua_str('a\\b"c\nd\re'), '"a\\\\b\\"c\\nd\\re"')
 
-    def test_find_tesseract_windows_fallback(self) -> None:
+    def test_find_tesseract(self) -> None:
+        lb._which.cache_clear()
+        with mock.patch.object(lb.shutil, "which", return_value="/usr/bin/tesseract"):
+            self.assertEqual(lb.find_tesseract(), "/usr/bin/tesseract")
+        lb._which.cache_clear()
+        with mock.patch.object(lb.shutil, "which", return_value=None):
+            self.assertIsNone(lb.find_tesseract())
+        lb._which.cache_clear()
+
+    def test_ensure_wayland_env_discovers_sockets(self) -> None:
+        import socket as sock_mod
+
         with tempfile.TemporaryDirectory() as tmp:
-            pf = Path(tmp) / "Program Files"
-            exe = pf / "Tesseract-OCR" / "tesseract.exe"
-            exe.parent.mkdir(parents=True)
-            exe.write_bytes(b"MZ")
+            rt = Path(tmp) / "runtime"
+            rt.mkdir()
+            wl_sock = rt / "wayland-1"
+            hypr_sock = rt / "hypr" / "inst123" / ".socket.sock"
+            hypr_sock.parent.mkdir(parents=True)
+            yd_sock = rt / ".ydotool_socket"
+
+            for p in (wl_sock, hypr_sock, yd_sock):
+                s = sock_mod.socket(sock_mod.AF_UNIX, sock_mod.SOCK_STREAM)
+                s.bind(str(p))
+                s.close()
+
             with (
-                mock.patch.object(wb.shutil, "which", return_value=None),
-                mock.patch.object(wb, "IS_WINDOWS", True),
-                mock.patch.dict(os.environ, {"ProgramFiles": str(pf), "ProgramFiles(x86)": str(tmp), "LOCALAPPDATA": str(tmp)}),
+                mock.patch.object(lb, "_ENV_INITIALIZED", False),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "XDG_RUNTIME_DIR": str(rt),
+                        "WAYLAND_DISPLAY": "",
+                        "HYPRLAND_INSTANCE_SIGNATURE": "",
+                        "YDOTOOL_SOCKET": "",
+                    },
+                    clear=False,
+                ),
             ):
-                self.assertEqual(wb.find_tesseract(), str(exe))
+                lb._ensure_wayland_env()
+                self.assertEqual(os.environ.get("WAYLAND_DISPLAY"), "wayland-1")
+                self.assertEqual(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"), "inst123")
+                self.assertEqual(os.environ.get("YDOTOOL_SOCKET"), str(yd_sock))
 
 
 class TestPerception(unittest.TestCase):
@@ -179,18 +186,13 @@ class TestPerception(unittest.TestCase):
         self.assertEqual(by_sub[0].id, 1)
 
     def test_scan_ui_elements_merges_and_dedups(self) -> None:
-        uia = [
-            perc_mod.UiElement(id=0, text="Save", role="Button", source="uia", x=100, y=100, box=(80, 90, 120, 110)),
-        ]
         ocr = [
+            perc_mod.UiElement(id=0, text="Save", role="ocr_text", source="ocr", x=100, y=100, box=(80, 90, 120, 110)),
             perc_mod.UiElement(id=0, text="Save", role="ocr_text", source="ocr", x=102, y=101, box=(80, 90, 120, 110)),
             perc_mod.UiElement(id=0, text="Cancel", role="ocr_text", source="ocr", x=220, y=100, box=(200, 90, 240, 110)),
         ]
         img = Image.new("RGB", (640, 480), (255, 255, 255))
-        with (
-            mock.patch.object(perc_mod, "_collect_uia_elements", return_value=uia),
-            mock.patch.object(perc_mod, "_collect_ocr_elements", return_value=ocr),
-        ):
+        with mock.patch.object(perc_mod, "_collect_ocr_elements", return_value=ocr):
             merged = perc_mod.scan_ui_elements(img, 0, 0, 1920, 1080, limit=20)
         self.assertEqual([e.text for e in merged], ["Save", "Cancel"])
         self.assertEqual([e.id for e in merged], [1, 2])
@@ -202,7 +204,7 @@ class TestDesktopController(unittest.TestCase):
             {"name": "DISPLAY1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "work_bottom": 1032, "focused": True, "dpi_scale": 1.25},
             {"name": "DISPLAY2", "x": -1920, "y": 0, "logical_w": 1920, "logical_h": 1080, "work_bottom": 1080, "focused": False, "dpi_scale": 1.0},
         ]
-        with mock.patch.object(wb, "get_monitors", return_value=mons):
+        with mock.patch.object(lb, "get_monitors", return_value=mons):
             return desktop_mod.DesktopController(on_event=events.append)
 
     def test_overlay_input_shield_nested(self) -> None:
@@ -242,7 +244,7 @@ class TestDesktopController(unittest.TestCase):
             self.assertEqual(mock_hk.call_count, 2)
 
 
-class TestPacketTracerWindows(unittest.TestCase):
+class TestPacketTracer(unittest.TestCase):
     def test_detect_pt_calibration_from_array_with_taskbar(self) -> None:
         arr = np.full((1080, 1920, 3), 245, dtype=np.uint8)
         arr[860:910, 40:1900, 0] = 20
@@ -390,7 +392,7 @@ class TestLLMAndRunnerFailover(unittest.TestCase):
 
     def test_9router_failover_and_cooldown(self) -> None:
         events: list[dict] = []
-        with mock.patch.object(wb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]):
+        with mock.patch.object(lb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]):
             desktop = desktop_mod.DesktopController(on_event=events.append)
 
         cfg = {
@@ -432,7 +434,7 @@ class TestLLMAndRunnerFailover(unittest.TestCase):
 
     def test_swarm_clones_execution(self) -> None:
         events: list[dict] = []
-        with mock.patch.object(wb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]):
+        with mock.patch.object(lb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]):
             desktop = desktop_mod.DesktopController(on_event=events.append)
 
         cfg = {
@@ -477,7 +479,7 @@ class TestBridgeTcpRoundtrip(unittest.TestCase):
             with (
                 mock.patch.object(bridge_mod, "PORT_FILE", port_file),
                 mock.patch.object(cli_mod, "PORT_FILE", port_file),
-                mock.patch.object(wb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]),
+                mock.patch.object(lb, "get_monitors", return_value=[{"name": "D1", "x": 0, "y": 0, "logical_w": 1920, "logical_h": 1080, "focused": True}]),
                 mock.patch.object(bridge_mod, "list_models", return_value={"ok": False, "models": [], "error": "offline"}),
             ):
                 br = bridge_mod.AgentBridge(event_listener=events.append)
@@ -506,17 +508,15 @@ class TestBridgeTcpRoundtrip(unittest.TestCase):
 
 
 class TestSettingsAndConnectionErrors(unittest.TestCase):
-    def test_list_models_friendly_winerror_10061(self) -> None:
+    def test_list_models_friendly_connection_refused(self) -> None:
         import urllib.error
 
-        err = urllib.error.URLError(
-            "[WinError 10061] No connection could be made because the target machine actively refused it"
-        )
+        err = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
         with mock.patch.object(llm_mod.urllib.request, "urlopen", side_effect=err):
             res_9r = llm_mod.list_models("http://localhost:20128/v1", "9router")
             self.assertFalse(res_9r["ok"])
             self.assertIn("9router belum aktif", res_9r["error"])
-            self.assertNotIn("WinError 10061", res_9r["error"])
+            self.assertNotIn("ConnectionRefusedError", res_9r["error"])
 
             res_ol = llm_mod.list_models("http://localhost:11434/v1", "ollama")
             self.assertFalse(res_ol["ok"])

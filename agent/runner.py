@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,10 +25,8 @@ CLONE_COLORS = ("#34d399", "#f59e0b", "#a78bfa", "#fb7185")
 
 
 def _default_trace_path() -> Path:
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "cursor-ai-agent" / "trace.log"
-    return Path.home() / ".cache" / "cursor-ai-agent" / "trace.log"
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "cursor-ai-agent" / "trace.log"
 
 
 TRACE_LOG_PATH = _default_trace_path()
@@ -45,10 +42,10 @@ def _write_trace(line: str) -> None:
         pass
 
 
-SYSTEM_PROMPT = """Kamu adalah Kursor AI — agen desktop cerdas berwujud kursor tambahan interaktif di laptop/PC Windows 11 milik user.
+SYSTEM_PROMPT = """Kamu adalah Kursor AI — agen desktop cerdas berwujud kursor tambahan interaktif di desktop Linux (Wayland/Hyprland) milik user.
 
 PRINSIP UTAMA, AKURASI & KECEPATAN:
-- Screenshot memakai sistem **Set-of-Mark (`[1]`, `[2]`, ...)** (daftar elemen lengkap di `ui_elements` via Windows UI Automation + OCR) **DAN** penggaris grid **0..1000 (normalized)** pada X (0=kiri, 1000=kanan) & Y (0=atas, 1000=bawah).
+- Screenshot memakai sistem **Set-of-Mark (`[1]`, `[2]`, ...)** (daftar elemen lengkap di `ui_elements` via OCR) **DAN** penggaris grid **0..1000 (normalized)** pada X (0=kiri, 1000=kanan) & Y (0=atas, 1000=bawah).
 - **Prioritas Klik Cepat & Akurat**:
   1. Jika tombol/menu/video/kolom target muncul di `ui_elements` atau bertanda `[id]`, LANGSUNG panggil **`click_element(tag_id=...)`** atau **`click_element(text="...")`** (jauh lebih akurat daripada menebak piksel!).
   2. Jika perlu melakukan beberapa klik/ketik/drag berurutan di satu layar, gabungkan menjadi **SATU** panggilan **`run_macro(steps=[...], verify_screen=true)`** untuk memangkas waktu tunggu AI!
@@ -59,9 +56,9 @@ PRINSIP UTAMA, AKURASI & KECEPATAN:
 STRATEGI PINTAR BERDASARKAN JENIS TUGAS:
 1. **Membuka Website / URL / Cari di Web**:
    - Langsung `open_url("https://...")` atau `window_action("focuswindow", "...")` -> `run_macro(steps=[{"op":"hotkey","keys":"ctrl+l"},{"op":"type","text":"https://...","press_enter":true},{"op":"wait","seconds":2.5}], verify_screen=true)`.
-2. **Membuka / Fokus Aplikasi di Windows 11**:
-   - Cek `all_windows`: kalau sudah ada -> `window_action("focuswindow", "address:0x...")`, kalau belum -> `window_action("exec", "nama_app.exe")` + `wait_seconds(1.5)` + `see_screen`.
-3. **Tugas Sistem, File, PowerShell, Clipboard**:
+2. **Membuka / Fokus Aplikasi di Linux (Wayland/Hyprland)**:
+   - Cek `all_windows`: kalau sudah ada -> `window_action("focuswindow", "address:0x...")`, kalau belum -> `window_action("exec", "nama_app")` + `wait_seconds(1.5)` + `see_screen`.
+3. **Tugas Sistem, File, Bash, Clipboard**:
    - Pakai `run_shell`, `read_file`, `write_file`, `list_dir`, `clipboard` langsung.
 4. **Tugas Cisco Packet Tracer (`packet_tracer_build` & `packet_tracer_configure` — WAJIB DIPAKAI!)**:
    - **Bangun topologi/kabel**: SELALU pakai **`packet_tracer_build(clear_canvas=..., devices=[...], connections=[...])`** — JANGAN menebak toolbar bawah secara manual atau menekan `Ctrl+N` sendiri! Saat membangun topologi baru (`devices` tidak kosong) dan di layar masih ada perangkat lama atau soal meminta kanvas kosong baru, **WAJIB set `clear_canvas=true`**. Mendukung `4321`/`1941`/`2911`, `2960-24TT`/`3560-24PS`, `2504`/`3504` (WLC), `LAP-PT`, `PC-PT`, `Laptop-PT`, `Server-PT`, plus `from_port` & `to_port` (contoh `'G0/1'`, `'G0/0/1'`, `'F0/5'`, `'F0/21'`, `'G1'`) termasuk beberapa kabel paralel untuk EtherChannel.
@@ -70,7 +67,7 @@ STRATEGI PINTAR BERDASARKAN JENIS TUGAS:
    - **DILARANG** mengklik tab `Config`/`CLI`/`Paste` satu per satu secara manual pakai `cursor_click`/`run_macro` atau mengetik CLI manual—itu lambat dan bikin timeout!
    - JANGAN pernah menyambung kabel lewat `cursor_click` terpisah antar giliran—jika pernah menarik kabel via `run_macro`, WAJIB akhiri dengan `{"op":"hotkey","keys":"Escape"}` supaya mode kabel tidak menempel di kursor user!
 5. **Cursor Swarm / Belah Diri (`spawn_clones`)**:
-   - Gunakan **`spawn_clones(tasks=[...])`** saat user meminta **belah diri / paralel / pakai beberapa kursor**, ATAU saat tugas jelas terdiri dari **2–4 sub-tugas terpisah** (lintas monitor, lintas aplikasi berbeda, atau gabungan GUI + PowerShell/file).
+   - Gunakan **`spawn_clones(tasks=[...])`** saat user meminta **belah diri / paralel / pakai beberapa kursor**, ATAU saat tugas jelas terdiri dari **2–4 sub-tugas terpisah** (lintas monitor, lintas aplikasi berbeda, atau gabungan GUI + bash/file).
    - Untuk klon tugas shell/file murni, set `attach_screen=false` biar super cepat tanpa OCR.
    - Jangan membelah ke 2 modal dialog berbeda dalam 1 app yang sama—untuk satu jendela modal tetap pakai `run_macro`.
 6. **Verifikasi Akhir**: Pastikan hasil akhir terlihat di screenshot `see_screen` / `verify_screen=true`. Akhiri singkat (2-6 kata)."""
@@ -127,23 +124,15 @@ class AgentRunner:
             self.emit({"type": "cursor_status", "label": label})
 
     def pause_gate(self) -> None:
-        was_paused = False
         with self._pause_cond:
             while self._paused and not self._stop_event.is_set():
-                was_paused = True
-                self.desktop.set_os_cursor_hidden(False)
                 self._set_status("paused", "Paused")
                 self._pause_cond.wait(timeout=0.25)
-        if was_paused and not self._stop_event.is_set():
-            with self.desktop._shield_lock:
-                if self.desktop._shield_depth > 0:
-                    self.desktop.set_os_cursor_hidden(True)
 
     def pause(self) -> None:
         with self._pause_cond:
             if self._status == "running":
                 self._paused = True
-                self.desktop.set_os_cursor_hidden(False)
                 self._set_status("paused", "Paused")
                 self.emit({"type": "log", "level": "warn", "text": "Agent dijeda (Paused)."})
 

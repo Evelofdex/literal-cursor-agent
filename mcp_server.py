@@ -19,7 +19,7 @@ from typing import Any
 from PIL import Image
 
 from agent import config as agent_config
-from agent import win32_backend as wb
+from agent import linux_backend as wb
 from agent.bridge import PORT_FILE
 
 PROTOCOL_VERSION = "2024-11-05"

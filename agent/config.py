@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
 
 def get_config_dir() -> Path:
-    if sys.platform == "win32":
-        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(appdata) / "cursor-ai-agent"
-    return Path.home() / ".config" / "cursor-ai-agent"
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "cursor-ai-agent"
 
 
 CONFIG_DIR = get_config_dir()
@@ -57,11 +54,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "restore_cursor": True,
     "glide_ms": 110,
     "always_show_cursor": True,
-    "show_trail": True,
     "cursor_name": "Type here...",
     "cursor_accent": "#38bdf8",
     "screenshot_width": 1440,
-    "hud_side": "right",
 }
 
 
@@ -93,10 +88,6 @@ def save_config(updates: dict[str, Any]) -> dict[str, Any]:
         pass
     tmp.replace(CONFIG_PATH)
     return cfg
-
-
-def get_mcp_status_path() -> Path:
-    return CONFIG_DIR / "mcp_status.json"
 
 
 def get_mcp_clients_dir() -> Path:

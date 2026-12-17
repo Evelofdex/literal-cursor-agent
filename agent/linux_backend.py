@@ -248,6 +248,40 @@ def _hypr_socket_request(cmd: str) -> str | None:
     return res.stdout
 
 
+def _is_hyprland() -> bool:
+    _ensure_wayland_env()
+    return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+
+
+def _is_sway() -> bool:
+    _ensure_wayland_env()
+    return bool(os.environ.get("SWAYSOCK")) and not bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
+
+
+def _is_x11() -> bool:
+    _ensure_wayland_env()
+    return bool(os.environ.get("DISPLAY")) and not os.environ.get("WAYLAND_DISPLAY") and not _is_hyprland() and not _is_sway()
+
+
+def _swaymsg(args: list[str], *, timeout: float = 3.0) -> str | None:
+    if not _which("swaymsg"):
+        return None
+    res = _run_cmd(["swaymsg", *args], timeout=timeout)
+    if res.returncode != 0:
+        return None
+    return res.stdout
+
+
+def _swaymsg_json(msg_type: str) -> Any:
+    raw = _swaymsg(["-t", msg_type])
+    if not raw or not raw.strip():
+        return None
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
 def _hypr_eval(lua_expr: str) -> bool:
     res = _hypr_socket_request(f"eval {lua_expr}")
     if res is None:
@@ -276,45 +310,125 @@ def enable_dpi_awareness() -> None:
 
 
 def get_monitors() -> list[dict[str, Any]]:
-    raw = _hyprctl_json("monitors")
-    if isinstance(raw, list) and raw:
-        monitors: list[dict[str, Any]] = []
-        for idx, m in enumerate(raw):
-            scale = float(m.get("scale") or 1.0)
-            pw = max(1, int(m.get("width") or 1920))
-            ph = max(1, int(m.get("height") or 1080))
-            lw = max(1, round(pw / scale))
-            lh = max(1, round(ph / scale))
-            mx = int(m.get("x") or 0)
-            my = int(m.get("y") or 0)
-            res = m.get("reserved") or [0, 0, 0, 0]
-            r_left, r_top, r_right, r_bottom = [int(v) for v in (list(res) + [0, 0, 0, 0])[:4]]
-            ws_obj = m.get("activeWorkspace") or {}
-            ws_name = str(ws_obj.get("name") or ws_obj.get("id") or "1")
-            monitors.append(
-                {
-                    "id": int(m.get("id", idx)),
-                    "name": str(m.get("name") or f"DP-{idx + 1}"),
-                    "device_name": str(m.get("name") or f"DP-{idx + 1}"),
-                    "x": mx,
-                    "y": my,
-                    "logical_w": lw,
-                    "logical_h": lh,
-                    "pixel_w": pw,
-                    "pixel_h": ph,
-                    "scale": scale,
-                    "dpi_scale": scale,
-                    "focused": bool(m.get("focused", False)),
-                    "workspace": ws_name,
-                    "work_left": mx + r_left,
-                    "work_top": my + r_top,
-                    "work_right": mx + lw - r_right,
-                    "work_bottom": my + lh - r_bottom,
-                }
-            )
-        if not any(m["focused"] for m in monitors):
-            monitors[0]["focused"] = True
-        return monitors
+    if _is_hyprland() or _which("hyprctl"):
+        raw = _hyprctl_json("monitors")
+        if isinstance(raw, list) and raw:
+            monitors: list[dict[str, Any]] = []
+            for idx, m in enumerate(raw):
+                scale = float(m.get("scale") or 1.0)
+                pw = max(1, int(m.get("width") or 1920))
+                ph = max(1, int(m.get("height") or 1080))
+                lw = max(1, round(pw / scale))
+                lh = max(1, round(ph / scale))
+                mx = int(m.get("x") or 0)
+                my = int(m.get("y") or 0)
+                res = m.get("reserved") or [0, 0, 0, 0]
+                r_left, r_top, r_right, r_bottom = [int(v) for v in (list(res) + [0, 0, 0, 0])[:4]]
+                ws_obj = m.get("activeWorkspace") or {}
+                ws_name = str(ws_obj.get("name") or ws_obj.get("id") or "1")
+                monitors.append(
+                    {
+                        "id": int(m.get("id", idx)),
+                        "name": str(m.get("name") or f"DP-{idx + 1}"),
+                        "device_name": str(m.get("name") or f"DP-{idx + 1}"),
+                        "x": mx,
+                        "y": my,
+                        "logical_w": lw,
+                        "logical_h": lh,
+                        "pixel_w": pw,
+                        "pixel_h": ph,
+                        "scale": scale,
+                        "dpi_scale": scale,
+                        "focused": bool(m.get("focused", False)),
+                        "workspace": ws_name,
+                        "work_left": mx + r_left,
+                        "work_top": my + r_top,
+                        "work_right": mx + lw - r_right,
+                        "work_bottom": my + lh - r_bottom,
+                    }
+                )
+            if not any(m["focused"] for m in monitors):
+                monitors[0]["focused"] = True
+            return monitors
+
+    if _is_sway():
+        outputs = _swaymsg_json("get_outputs")
+        if isinstance(outputs, list):
+            monitors = []
+            for idx, o in enumerate(outputs):
+                if not isinstance(o, dict) or not o.get("active", True):
+                    continue
+                rect = o.get("rect") or {}
+                scale = float(o.get("scale") or 1.0)
+                lw = max(1, int(rect.get("width") or 1920))
+                lh = max(1, int(rect.get("height") or 1080))
+                mx = int(rect.get("x") or 0)
+                my = int(rect.get("y") or 0)
+                monitors.append(
+                    {
+                        "id": int(o.get("id", idx)),
+                        "name": str(o.get("name") or f"OUTPUT-{idx + 1}"),
+                        "device_name": str(o.get("name") or f"OUTPUT-{idx + 1}"),
+                        "x": mx,
+                        "y": my,
+                        "logical_w": lw,
+                        "logical_h": lh,
+                        "pixel_w": max(1, round(lw * scale)),
+                        "pixel_h": max(1, round(lh * scale)),
+                        "scale": scale,
+                        "dpi_scale": scale,
+                        "focused": bool(o.get("focused", False)),
+                        "workspace": str(o.get("current_workspace") or "1"),
+                        "work_left": mx,
+                        "work_top": my,
+                        "work_right": mx + lw,
+                        "work_bottom": my + lh,
+                    }
+                )
+            if monitors:
+                if not any(m["focused"] for m in monitors):
+                    monitors[0]["focused"] = True
+                return monitors
+
+    if _is_x11() and _which("xrandr"):
+        import re
+
+        res = _run_cmd(["xrandr", "--query"], timeout=3.0)
+        if res.returncode == 0:
+            monitors = []
+            for idx, line in enumerate(res.stdout.splitlines()):
+                if " connected" not in line:
+                    continue
+                m = re.search(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", line)
+                if not m:
+                    continue
+                w, h, mx, my = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+                name = line.split()[0]
+                monitors.append(
+                    {
+                        "id": idx,
+                        "name": name,
+                        "device_name": name,
+                        "x": mx,
+                        "y": my,
+                        "logical_w": w,
+                        "logical_h": h,
+                        "pixel_w": w,
+                        "pixel_h": h,
+                        "scale": 1.0,
+                        "dpi_scale": 1.0,
+                        "focused": " primary " in line,
+                        "workspace": "1",
+                        "work_left": mx,
+                        "work_top": my,
+                        "work_right": mx + w,
+                        "work_bottom": my + h,
+                    }
+                )
+            if monitors:
+                if not any(m["focused"] for m in monitors):
+                    monitors[0]["focused"] = True
+                return monitors
 
     return [
         {
@@ -345,17 +459,29 @@ def get_virtual_bounds() -> tuple[int, int, int, int]:
 
 
 def get_cursor_pos() -> tuple[int, int]:
-    data = _hyprctl_json("cursorpos")
-    if isinstance(data, dict) and "x" in data and "y" in data:
-        return int(data["x"]), int(data["y"])
-    if _which("hyprctl"):
-        res = _run_cmd(["hyprctl", "cursorpos"], timeout=2.0)
-        if res.returncode == 0 and "," in res.stdout:
-            parts = res.stdout.strip().split(",")
-            try:
-                return int(float(parts[0].strip())), int(float(parts[1].strip()))
-            except ValueError:
-                pass
+    if _is_hyprland() or _which("hyprctl"):
+        data = _hyprctl_json("cursorpos")
+        if isinstance(data, dict) and "x" in data and "y" in data:
+            return int(data["x"]), int(data["y"])
+        if _which("hyprctl"):
+            res = _run_cmd(["hyprctl", "cursorpos"], timeout=2.0)
+            if res.returncode == 0 and "," in res.stdout:
+                parts = res.stdout.strip().split(",")
+                try:
+                    return int(float(parts[0].strip())), int(float(parts[1].strip()))
+                except ValueError:
+                    pass
+    if _is_x11() and _which("xdotool"):
+        res = _run_cmd(["xdotool", "getmouselocation", "--shell"], timeout=2.0)
+        if res.returncode == 0:
+            vals: dict[str, int] = {}
+            for line in res.stdout.splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    if k in ("X", "Y") and v.strip().lstrip("-").isdigit():
+                        vals[k] = int(v.strip())
+            if "X" in vals and "Y" in vals:
+                return vals["X"], vals["Y"]
     return 0, 0
 
 
@@ -364,10 +490,23 @@ def _ensure_ydotool() -> None:
         raise RuntimeError("ydotool is not installed")
 
 
+def _xdotool_btn(button: str) -> str:
+    b = (button or "left").strip().lower()
+    if b == "right":
+        return "3"
+    if b == "middle":
+        return "2"
+    return "1"
+
+
 def move_pointer(gx: int, gy: int) -> None:
     x, y = int(gx), int(gy)
-    if _hypr_eval(f"hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))"):
+    if _is_hyprland() and _hypr_eval(f"hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))"):
         return
+    if _is_x11() and _which("xdotool"):
+        res = _run_cmd(["xdotool", "mousemove", "--sync", str(x), str(y)], timeout=3.0)
+        if res.returncode == 0:
+            return
     _ensure_ydotool()
     res = _run_cmd(["ydotool", "mousemove", "--absolute", str(x), str(y)], timeout=3.0)
     if res.returncode != 0:
@@ -386,15 +525,27 @@ def _button_codes(button: str) -> tuple[str, str, str]:
 def click_pointer(gx: int, gy: int, button: str = "left", clicks: int = 1) -> None:
     move_pointer(gx, gy)
     time.sleep(0.02)
+    repeat = max(1, int(clicks))
+    if _is_x11() and _which("xdotool"):
+        btn = _xdotool_btn(button)
+        res = _run_cmd(["xdotool", "click", "--repeat", str(repeat), btn], timeout=4.0)
+        if res.returncode == 0:
+            return
     _ensure_ydotool()
     click_hex, _, _ = _button_codes(button)
-    repeat = max(1, int(clicks))
     res = _run_cmd(["ydotool", "click", "-r", str(repeat), click_hex], timeout=4.0)
     if res.returncode != 0:
         raise RuntimeError(res.stderr.strip() or "ydotool click failed (is ydotoold running?)")
 
 
 def drag_pointer(gx1: int, gy1: int, gx2: int, gy2: int, button: str = "left") -> None:
+    if _is_x11() and _which("xdotool"):
+        btn = _xdotool_btn(button)
+        move_pointer(gx1, gy1)
+        time.sleep(0.03)
+        res = _run_cmd(["xdotool", "mousedown", btn, "mousemove", "--sync", str(int(gx2)), str(int(gy2)), "mouseup", btn], timeout=4.0)
+        if res.returncode == 0:
+            return
     _ensure_ydotool()
     _, down_hex, up_hex = _button_codes(button)
     move_pointer(gx1, gy1)
@@ -473,6 +624,50 @@ def parse_linux_hotkey_tokens(keys: str) -> tuple[list[int], list[int]]:
 
 
 def send_vk_hotkey(keys: str) -> None:
+    if _is_x11() and _which("xdotool"):
+        x11_map = {
+            "ctrl": "Control_L",
+            "control": "Control_L",
+            "lctrl": "Control_L",
+            "rctrl": "Control_R",
+            "alt": "Alt_L",
+            "lalt": "Alt_L",
+            "ralt": "Alt_R",
+            "shift": "Shift_L",
+            "lshift": "Shift_L",
+            "rshift": "Shift_R",
+            "win": "Super_L",
+            "super": "Super_L",
+            "meta": "Super_L",
+            "logo": "Super_L",
+            "enter": "Return",
+            "return": "Return",
+            "esc": "Escape",
+            "escape": "Escape",
+            "backspace": "BackSpace",
+            "tab": "Tab",
+            "space": "space",
+            "delete": "Delete",
+            "del": "Delete",
+            "up": "Up",
+            "down": "Down",
+            "left": "Left",
+            "right": "Right",
+            "pageup": "Prior",
+            "prior": "Prior",
+            "pagedown": "Next",
+            "next": "Next",
+            "home": "Home",
+            "end": "End",
+            "insert": "Insert",
+        }
+        parts = [p.strip() for p in (keys or "").split("+") if p.strip()]
+        if not parts:
+            raise ValueError("Empty hotkey string")
+        xkeys = [x11_map.get(p.lower(), p) for p in parts]
+        res = _run_cmd(["xdotool", "key", "+".join(xkeys)], timeout=4.0)
+        if res.returncode == 0:
+            return
     _ensure_ydotool()
     mods, main_keys = parse_linux_hotkey_tokens(keys)
     seq: list[str] = []
@@ -493,10 +688,25 @@ def send_vk_hotkey(keys: str) -> None:
 def send_unicode_text(text: str, delay_ms: int = 4) -> None:
     if not text:
         return
-    # ydotool type handles ASCII cleanly; for non-ASCII, paste via wl-copy + Ctrl+V
+    if _is_x11() and _which("xdotool"):
+        res = _run_cmd(
+            ["xdotool", "type", "--delay", str(max(0, int(delay_ms))), "--clearmodifiers", "--", text],
+            timeout=max(5.0, len(text) * 0.05),
+        )
+        if res.returncode == 0:
+            return
+    # ydotool type handles ASCII cleanly; for non-ASCII, try wtype then wl-copy + Ctrl+V
     if text.isascii() and _which("ydotool"):
         res = _run_cmd(
             ["ydotool", "type", "--key-delay", str(max(0, int(delay_ms))), "--file", "-"],
+            input_text=text,
+            timeout=max(5.0, len(text) * 0.05),
+        )
+        if res.returncode == 0:
+            return
+    if _which("wtype"):
+        res = _run_cmd(
+            ["wtype", "-d", str(max(0, int(delay_ms))), "-"],
             input_text=text,
             timeout=max(5.0, len(text) * 0.05),
         )
@@ -507,7 +717,7 @@ def send_unicode_text(text: str, delay_ms: int = 4) -> None:
         time.sleep(0.03)
         send_vk_hotkey("ctrl+v")
         return
-    raise RuntimeError(err or "Failed to type text on Wayland")
+    raise RuntimeError(err or "Failed to type text on Linux")
 
 
 def clipboard_get() -> tuple[bool, str, str]:
@@ -571,29 +781,119 @@ def _describe_hypr_client(c: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _iter_sway_nodes(node: dict[str, Any], workspace: str = "1") -> list[tuple[dict[str, Any], str]]:
+    out: list[tuple[dict[str, Any], str]] = []
+    if node.get("type") == "workspace" and node.get("name"):
+        workspace = str(node["name"])
+    if node.get("pid") and node.get("type") in ("con", "floating_con"):
+        out.append((node, workspace))
+    for child in (node.get("nodes") or []) + (node.get("floating_nodes") or []):
+        if isinstance(child, dict):
+            out.extend(_iter_sway_nodes(child, workspace))
+    return out
+
+
+def _describe_sway_node(n: dict[str, Any], workspace: str = "1") -> dict[str, Any]:
+    rect = n.get("rect") or {}
+    props = n.get("window_properties") or {}
+    cls = str(n.get("app_id") or props.get("class") or props.get("instance") or "unknown")
+    return {
+        "address": str(n.get("id") or ""),
+        "pid": int(n.get("pid") or 0),
+        "class": cls,
+        "win_class": cls,
+        "title": str(n.get("name") or "")[:120],
+        "at": [int(rect.get("x") or 0), int(rect.get("y") or 0)],
+        "size": [int(rect.get("width") or 0), int(rect.get("height") or 0)],
+        "workspace": workspace,
+        "monitor": 0,
+        "visible_now": bool(n.get("visible", True)),
+        "floating": n.get("type") == "floating_con",
+        "xwayland": bool(n.get("window")),
+    }
+
+
 def get_windows(skip_own_pid: bool = True) -> list[dict[str, Any]]:
-    raw = _hyprctl_json("clients")
-    if not isinstance(raw, list):
-        return []
     own_pid = os.getpid() if skip_own_pid else None
-    wins: list[dict[str, Any]] = []
-    for c in raw:
-        if not isinstance(c, dict):
-            continue
-        if own_pid is not None and int(c.get("pid") or 0) == own_pid:
-            continue
-        info = _describe_hypr_client(c)
-        if info["size"][0] <= 2 or info["size"][1] <= 2:
-            continue
-        wins.append(info)
-    return wins
+    if _is_hyprland() or _which("hyprctl"):
+        raw = _hyprctl_json("clients")
+        if isinstance(raw, list):
+            wins: list[dict[str, Any]] = []
+            for c in raw:
+                if not isinstance(c, dict):
+                    continue
+                if own_pid is not None and int(c.get("pid") or 0) == own_pid:
+                    continue
+                info = _describe_hypr_client(c)
+                if info["size"][0] <= 2 or info["size"][1] <= 2:
+                    continue
+                wins.append(info)
+            return wins
+
+    if _is_sway():
+        tree = _swaymsg_json("get_tree")
+        if isinstance(tree, dict):
+            wins = []
+            for node, ws in _iter_sway_nodes(tree):
+                if own_pid is not None and int(node.get("pid") or 0) == own_pid:
+                    continue
+                info = _describe_sway_node(node, ws)
+                if info["size"][0] <= 2 or info["size"][1] <= 2:
+                    continue
+                wins.append(info)
+            return wins
+
+    if _is_x11() and _which("wmctrl"):
+        res = _run_cmd(["wmctrl", "-lpG"], timeout=3.0)
+        if res.returncode == 0:
+            wins = []
+            for line in res.stdout.splitlines():
+                parts = line.split(None, 8)
+                if len(parts) < 9:
+                    continue
+                wid, ws, pid_s, x_s, y_s, w_s, h_s, _host, title = parts
+                pid = int(pid_s) if pid_s.isdigit() else 0
+                if own_pid is not None and pid == own_pid:
+                    continue
+                w, h = int(w_s), int(h_s)
+                if w <= 2 or h <= 2:
+                    continue
+                wins.append(
+                    {
+                        "address": wid,
+                        "pid": pid,
+                        "class": "x11",
+                        "win_class": "x11",
+                        "title": title[:120],
+                        "at": [int(x_s), int(y_s)],
+                        "size": [w, h],
+                        "workspace": ws,
+                        "monitor": 0,
+                        "visible_now": True,
+                        "floating": True,
+                        "xwayland": False,
+                    }
+                )
+            return wins
+    return []
 
 
 def get_active_window() -> dict[str, Any]:
-    raw = _hyprctl_json("activewindow")
-    if not isinstance(raw, dict) or not raw.get("address"):
-        return {}
-    return _describe_hypr_client(raw)
+    if _is_hyprland() or _which("hyprctl"):
+        raw = _hyprctl_json("activewindow")
+        if isinstance(raw, dict) and raw.get("address"):
+            return _describe_hypr_client(raw)
+    if _is_sway():
+        tree = _swaymsg_json("get_tree")
+        if isinstance(tree, dict):
+            for node, ws in _iter_sway_nodes(tree):
+                if node.get("focused"):
+                    return _describe_sway_node(node, ws)
+    if _is_x11() and _which("xdotool"):
+        res = _run_cmd(["xdotool", "getactivewindow", "getwindowname"], timeout=2.0)
+        if res.returncode == 0 and res.stdout.strip():
+            return {"address": "", "pid": 0, "class": "x11", "win_class": "x11", "title": res.stdout.strip()[:120]}
+    return {}
 
 
 def _resolve_hypr_selector(target: str) -> str | None:
@@ -615,7 +915,38 @@ def _resolve_hypr_selector(target: str) -> str | None:
     return f"title:{s}"
 
 
+def _resolve_sway_criteria(target: str) -> str | None:
+    s = (target or "").strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low.startswith("address:"):
+        cid = s.split(":", 1)[1].strip()
+        return f'[con_id="{cid}"]'
+    if s.isdigit():
+        return f'[con_id="{s}"]'
+    if low.startswith("class:"):
+        cls = s.split(":", 1)[1].strip()
+        return f'[app_id="{cls}"]'
+    if low.startswith("title:"):
+        title = s.split(":", 1)[1].strip()
+        return f'[title="{title}"]'
+    wins = get_windows()
+    hit = next((w for w in wins if low in w["title"].lower() or low in w["class"].lower()), None)
+    if hit and hit.get("address"):
+        return f'[con_id="{hit["address"]}"]'
+    return f'[title="{s}"]'
+
+
 def focus_window(target: str) -> bool:
+    if _is_sway():
+        crit = _resolve_sway_criteria(target)
+        return bool(crit and _swaymsg([crit, "focus"]) is not None)
+    if _is_x11() and _which("wmctrl"):
+        s = (target or "").strip()
+        if s.lower().startswith("address:"):
+            return _run_cmd(["wmctrl", "-ia", s.split(":", 1)[1].strip()], timeout=3.0).returncode == 0
+        return _run_cmd(["wmctrl", "-a", s], timeout=3.0).returncode == 0
     sel = _resolve_hypr_selector(target)
     if not sel:
         return False
@@ -623,6 +954,14 @@ def focus_window(target: str) -> bool:
 
 
 def close_window(target: str) -> bool:
+    if _is_sway():
+        crit = _resolve_sway_criteria(target)
+        return bool(crit and _swaymsg([crit, "kill"]) is not None)
+    if _is_x11() and _which("wmctrl"):
+        s = (target or "").strip()
+        if s.lower().startswith("address:"):
+            return _run_cmd(["wmctrl", "-ic", s.split(":", 1)[1].strip()], timeout=3.0).returncode == 0
+        return _run_cmd(["wmctrl", "-c", s], timeout=3.0).returncode == 0
     sel = _resolve_hypr_selector(target)
     if not sel:
         return False
@@ -630,6 +969,20 @@ def close_window(target: str) -> bool:
 
 
 def show_window_state(target: str, mode: str) -> bool:
+    if _is_sway():
+        crit = _resolve_sway_criteria(target)
+        if not crit:
+            return False
+        if mode == "maximize":
+            return _swaymsg([crit, "fullscreen", "enable"]) is not None
+        if mode == "minimize":
+            return _swaymsg([crit, "move", "scratchpad"]) is not None
+        return _swaymsg([crit, "fullscreen", "disable"]) is not None
+    if _is_x11() and _which("wmctrl"):
+        s = (target or "").strip()
+        if mode == "maximize":
+            return _run_cmd(["wmctrl", "-r", s, "-b", "add,maximized_vert,maximized_horz"], timeout=3.0).returncode == 0
+        return _run_cmd(["wmctrl", "-r", s, "-b", "remove,maximized_vert,maximized_horz"], timeout=3.0).returncode == 0
     sel = _resolve_hypr_selector(target)
     if sel:
         _hypr_eval(f"hl.dispatch(hl.dsp.focus({{ window = {_lua_str(sel)} }}))")

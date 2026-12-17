@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import socket
-import sys
 import threading
 import time
 from pathlib import Path
@@ -11,7 +10,7 @@ from typing import Any, Callable
 
 from PIL import Image
 
-from . import win32_backend as wb
+from . import linux_backend as wb
 from .config import PROVIDER_PRESETS, load_config, save_config
 from .desktop import DesktopController
 from .llm import list_models
@@ -19,17 +18,17 @@ from .runner import AgentRunner
 
 
 def get_port_file_path() -> Path:
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "cursor-ai-agent" / "bridge.port"
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "cursor-ai-agent-win.port"
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return Path(rt) / "cursor-ai-agent.port"
+    return Path(f"/tmp/cursor-ai-agent-{os.getuid()}.port")
 
 
 PORT_FILE = get_port_file_path()
 
 
 class AgentBridge:
-    """In-process agent bridge + localhost TCP control server for Windows CLI/automation."""
+    """In-process agent bridge + localhost TCP control server for Linux CLI/automation."""
 
     def __init__(self, event_listener: Callable[[dict[str, Any]], None] | None = None) -> None:
         self._out_lock = threading.Lock()
@@ -200,70 +199,6 @@ class AgentBridge:
                 "image_size": {"w": img.width, "h": img.height},
                 "saved_path": save_path,
             }
-
-        if cmd == "demo":
-            def _run_demo() -> None:
-                mons = self.desktop.get_monitors()
-                focused = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
-                sx = int(focused["x"]) if focused else 0
-                sy = int(focused["y"]) if focused else 0
-                sw = int(focused["logical_w"]) if focused else 1920
-                sh = int(focused["logical_h"]) if focused else 1080
-                pts = [
-                    (sx + int(sw * 0.28), sy + int(sh * 0.34), "Swish..."),
-                    (sx + int(sw * 0.68), sy + int(sh * 0.26), "Checking..."),
-                    (sx + int(sw * 0.74), sy + int(sh * 0.62), "Click!"),
-                    (sx + int(sw * 0.38), sy + int(sh * 0.66), "Gliding..."),
-                    (sx + int(sw * 0.50), sy + int(sh * 0.48), "Type here..."),
-                ]
-                for idx, (px, py, lbl) in enumerate(pts):
-                    self.desktop.move_ai_cursor(px, py, label=lbl, glide_ms=160, move_physical=False)
-                    if idx == 2:
-                        self.emit({"type": "cursor_action", "action": "click", "button": "left", "x": px, "y": py})
-                        time.sleep(0.12)
-
-            threading.Thread(target=_run_demo, daemon=True).start()
-            return {"ok": True}
-
-        if cmd == "demo_swarm":
-            def _run_swarm_demo() -> None:
-                mons = self.desktop.get_monitors()
-                focused = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
-                sx = int(focused["x"]) if focused else 0
-                sy = int(focused["y"]) if focused else 0
-                sw = int(focused["logical_w"]) if focused else 1920
-                sh = int(focused["logical_h"]) if focused else 1080
-                mx, my = self.desktop.ai_cursor_x, self.desktop.ai_cursor_y
-                clones = [
-                    {"id": "clone-1", "x": mx, "y": my, "target_x": sx + int(sw * 0.25), "target_y": sy + int(sh * 0.28), "color": "#34d399", "label": "Klon #1 Web"},
-                    {"id": "clone-2", "x": mx, "y": my, "target_x": sx + int(sw * 0.74), "target_y": sy + int(sh * 0.28), "color": "#f59e0b", "label": "Klon #2 Switch"},
-                    {"id": "clone-3", "x": mx, "y": my, "target_x": sx + int(sw * 0.30), "target_y": sy + int(sh * 0.72), "color": "#a78bfa", "label": "Klon #3 Script"},
-                ]
-                self.emit({"type": "cursor_status", "label": "Belah 3 kursor..."})
-                self.emit({"type": "clone_spawn", "clones": clones})
-                time.sleep(0.45)
-                waypoints = [
-                    (sx + int(sw * 0.34), sy + int(sh * 0.42), "Klik YT..."),
-                    (sx + int(sw * 0.65), sy + int(sh * 0.46), "Taruh 2960..."),
-                    (sx + int(sw * 0.48), sy + int(sh * 0.74), "Run script..."),
-                ]
-                for i, c in enumerate(clones):
-                    wx, wy, wlbl = waypoints[i]
-                    self.emit({"type": "clone_move", "id": c["id"], "x": wx, "y": wy, "label": wlbl})
-                time.sleep(0.32)
-                for i, c in enumerate(clones):
-                    wx, wy, _ = waypoints[i]
-                    self.emit({"type": "clone_action", "id": c["id"], "action": "click", "x": wx, "y": wy})
-                    time.sleep(0.10)
-                time.sleep(0.35)
-                for c in clones:
-                    self.emit({"type": "clone_move", "id": c["id"], "x": mx, "y": my, "label": "Menyatu..."})
-                time.sleep(0.35)
-                self.emit({"type": "clone_merge"})
-                self.emit({"type": "cursor_status", "label": "Type here..."})
-
-            threading.Thread(target=_run_swarm_demo, daemon=True).start()
-            return {"ok": True}
 
         if cmd == "ui":
             action = str(msg.get("action") or "toggle")

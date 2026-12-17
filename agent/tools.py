@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 import webbrowser
@@ -12,13 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import win32_backend as wb
+from . import linux_backend as wb
 from .desktop import DesktopController
 from .packet_tracer import build_packet_tracer_topology, configure_packet_tracer_devices
 from .perception import UiElement, match_elements
-
-_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
-_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) if sys.platform == "win32" else 0
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -26,7 +23,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "see_screen",
             "description": (
-                "Capture a screenshot with a 0..1000 coordinate grid, Set-of-Mark [1][2] numbered tags, and clickable ui_elements list (Windows UIA + OCR). "
+                "Capture a screenshot with a 0..1000 coordinate grid, Set-of-Mark [1][2] numbered tags, and clickable ui_elements list (OCR). "
                 "Prefer click_element(tag_id/text) or 0..1000 grid coords."
             ),
             "parameters": {
@@ -233,11 +230,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_shell",
-            "description": "Run a PowerShell command on Windows (or bash on Linux) for files, scripts, network/system checks. Use cursor_click/type_text for GUI.",
+            "description": "Run a bash command on Linux for files, scripts, network/system checks. Use cursor_click/type_text for GUI.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "PowerShell command to execute."},
+                    "command": {"type": "string", "description": "Bash command to execute."},
                     "cwd": {"type": "string", "description": "Optional working directory."},
                     "timeout": {"type": "integer", "description": "Timeout in seconds (default 30)."},
                 },
@@ -293,7 +290,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "clipboard",
-            "description": "Get or set the Windows clipboard text.",
+            "description": "Get or set the Linux clipboard text.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -309,7 +306,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "function": {
             "name": "window_action",
             "description": (
-                "Inspect, launch, focus, resize, or close Windows desktop windows. "
+                "Inspect, launch, focus, resize, or close Linux desktop windows. "
                 "Actions: 'clients', 'activewindow', 'monitors', 'focuswindow', 'exec', 'closewindow', 'minimize', 'maximize', 'restore'."
             ),
             "parameters": {
@@ -329,7 +326,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "restore",
                         ],
                     },
-                    "arg": {"type": "string", "description": "Argument, e.g. 'address:0x...', 'class:PacketTracer', 'title:Chrome', or executable name like 'notepad.exe'."},
+                    "arg": {"type": "string", "description": "Argument, e.g. 'address:0x...', 'class:PacketTracer', 'title:Chrome', or executable name like 'kitty'."},
                 },
                 "required": ["action"],
             },
@@ -339,7 +336,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "open_url",
-            "description": "Open a URL or file with the default Windows application.",
+            "description": "Open a URL or file with the default Linux application.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -369,7 +366,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "name": "spawn_clones",
             "description": (
                 "Split the AI cursor into 2-4 parallel clone cursors (Swarm / Kage Bunshin) to execute independent sub-tasks concurrently, "
-                "then automatically merge back into the main cursor when finished. Ideal for multi-monitor, multi-app, or mixed GUI + PowerShell tasks."
+                "then automatically merge back into the main cursor when finished. Ideal for multi-monitor, multi-app, or mixed GUI + bash tasks."
             ),
             "parameters": {
                 "type": "object",
@@ -882,8 +879,13 @@ class ToolExecutor:
         if name == "open_url":
             url = str(args["url"])
             self.desktop.emit({"type": "cursor_status", "label": "Buka link..."})
-            if sys.platform == "win32":
-                os.startfile(url)  # type: ignore[attr-defined]
+            if shutil.which("xdg-open"):
+                subprocess.Popen(
+                    ["xdg-open", url],
+                    start_new_session=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             else:
                 webbrowser.open(url)
             time.sleep(0.7)
@@ -967,41 +969,22 @@ class ToolExecutor:
 
     def _run_cancellable_shell(self, command: str, cwd: str, timeout: int) -> str:
         work_dir = cwd if os.path.isdir(cwd) else None
-        if sys.platform == "win32":
-            proc = subprocess.Popen(
-                ["powershell", "-NoProfile", "-Command", command],
-                cwd=work_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                creationflags=_CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP,
-            )
-        else:
-            proc = subprocess.Popen(
-                ["bash", "-lc", command],
-                cwd=work_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
+        proc = subprocess.Popen(
+            ["bash", "-lc", command],
+            cwd=work_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
         deadline = time.monotonic() + timeout
         while proc.poll() is None:
             if self.stop_event.is_set() or time.monotonic() > deadline:
                 try:
-                    if sys.platform == "win32":
-                        subprocess.run(
-                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            creationflags=_CREATE_NO_WINDOW,
-                            timeout=3.0,
-                        )
-                    else:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                        time.sleep(0.2)
-                        if proc.poll() is None:
-                            os.killpg(proc.pid, signal.SIGKILL)
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    time.sleep(0.2)
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
                 except Exception:
                     pass
                 reason = "stopped_by_user" if self.stop_event.is_set() else "timeout"

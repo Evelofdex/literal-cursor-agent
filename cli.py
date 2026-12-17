@@ -19,7 +19,7 @@ def send_command(payload: dict[str, Any], timeout: float = 5.0) -> dict[str, Any
     if not PORT_FILE.exists():
         raise RuntimeError(
             f"Kursor AI Agent belum berjalan (file port tidak ditemukan: {PORT_FILE}). "
-            "Jalankan start.bat terlebih dahulu."
+            "Jalankan ./start.sh terlebih dahulu."
         )
     try:
         port = int(PORT_FILE.read_text(encoding="utf-8").strip())
@@ -42,7 +42,7 @@ def send_command(payload: dict[str, Any], timeout: float = 5.0) -> dict[str, Any
     except OSError as e:
         raise RuntimeError(
             f"Gagal terhubung ke bridge Kursor AI Agent di 127.0.0.1:{port} ({e}). "
-            "Pastikan start.bat sedang berjalan."
+            "Pastikan ./start.sh sedang berjalan."
         ) from e
 
     if not raw:
@@ -72,10 +72,6 @@ def build_command_payload(args: argparse.Namespace) -> dict[str, Any]:
         return {"cmd": "stop"}
     if cmd == "reset":
         return {"cmd": "reset"}
-    if cmd == "demo":
-        return {"cmd": "demo"}
-    if cmd == "demo-swarm":
-        return {"cmd": "demo_swarm"}
     if cmd == "move":
         payload: dict[str, Any] = {"cmd": "move_cursor", "x": args.x, "y": args.y}
         if args.label is not None:
@@ -91,7 +87,7 @@ def build_command_payload(args: argparse.Namespace) -> dict[str, Any]:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="cursor-ai",
-        description="CLI kontrol Kursor AI Agent untuk Windows 11",
+        description="CLI kontrol Kursor AI Agent untuk Linux (Wayland/Hyprland)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -112,8 +108,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     sub.add_parser("halt", aliases=["stop"], help="Hentikan paksa tugas agent (Emergency STOP)")
     sub.add_parser("reset", help="Reset riwayat percakapan agent")
-    sub.add_parser("demo", help="Jalankan demo animasi gerak AI kursor")
-    sub.add_parser("demo-swarm", help="Jalankan demo animasi kloning swarm kursor")
 
     p_move = sub.add_parser("move", help="Pindahkan AI kursor ke koordinat fisik (x, y)")
     p_move.add_argument("x", type=int, help="Koordinat X fisik")

@@ -10,7 +10,7 @@ from typing import Any, Callable, Iterator
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import win32_backend as wb
+from . import linux_backend as wb
 from .perception import UiElement, draw_som_marks, scan_ui_elements
 
 
@@ -99,19 +99,9 @@ class DesktopController:
         self._shield_lock = threading.RLock()
         self._shield_depth: int = 0
         self._input_shield_depth: int = 0
-        self._os_cursor_hidden: bool = False
         self._input_txn_lock = threading.RLock()
         self._capture_lock = threading.Lock()
         self._init_cursor_pos()
-
-    def set_os_cursor_hidden(self, hidden: bool) -> None:
-        """Track physical cursor shield state and notify overlay cleanly."""
-        with self._shield_lock:
-            target = bool(hidden)
-            if self._os_cursor_hidden == target:
-                return
-            self._os_cursor_hidden = target
-            self.emit({"type": "os_cursor_hidden", "hidden": target})
 
     def reset_physical_shield(self) -> None:
         with self._shield_lock:
@@ -119,7 +109,6 @@ class DesktopController:
             if self._input_shield_depth > 0:
                 self._input_shield_depth = 0
                 self.emit({"type": "input_shield", "active": False})
-            self.set_os_cursor_hidden(False)
 
     @contextmanager
     def overlay_input_shield(self) -> Iterator[None]:
@@ -141,10 +130,7 @@ class DesktopController:
     def physical_cursor_shield(self, restore_to: tuple[int, int] | None = None) -> Iterator[None]:
         """Keep user physical pointer restored cleanly around AI pointer actions."""
         with self._shield_lock:
-            outer = self._shield_depth == 0
             self._shield_depth += 1
-            if outer:
-                self.set_os_cursor_hidden(True)
         try:
             yield
         finally:
@@ -156,7 +142,6 @@ class DesktopController:
                             self._restore_physical(*restore_to)
                         except Exception:
                             pass
-                    self.set_os_cursor_hidden(False)
 
     def _mark_did_input(self) -> None:
         self._task_did_input = True
@@ -268,7 +253,7 @@ class DesktopController:
     def _capture_monitor_image(self, monitor: str = "focused") -> tuple[Image.Image, ScreenshotMeta]:
         mons = self.get_monitors()
         if not mons:
-            raise RuntimeError("No monitors reported by Windows.")
+            raise RuntimeError("No monitors reported by display backend.")
 
         target = None
         if monitor == "all":
@@ -368,21 +353,6 @@ class DesktopController:
         self.last_shot = meta
         return f"data:image/jpeg;base64,{b64}", meta, elements
 
-    def take_screenshot(
-        self,
-        monitor: str = "focused",
-        max_width: int = 1440,
-        draw_grid: bool = True,
-        draw_som: bool = False,
-    ) -> tuple[str, ScreenshotMeta]:
-        data_url, meta, _ = self.scan_and_capture(
-            monitor=monitor,
-            max_width=max_width,
-            draw_grid=draw_grid,
-            draw_som=draw_som,
-        )
-        return data_url, meta
-
     def resolve_coords(self, x: float, y: float, coord_mode: str = "normalized") -> tuple[int, int]:
         mode = (coord_mode or "normalized").lower().strip()
         if mode == "global":
@@ -411,11 +381,6 @@ class DesktopController:
 
     def _restore_physical(self, orig_x: int, orig_y: int) -> None:
         wb.move_pointer(orig_x, orig_y)
-
-    def move_physical_pointer(self, gx: int, gy: int) -> None:
-        with self._input_txn_lock:
-            self._mark_did_input()
-            wb.move_pointer(int(gx), int(gy))
 
     def _smooth_approach(self, gx: int, gy: int, hover_ms: int) -> None:
         if hover_ms <= 0:

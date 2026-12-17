@@ -4,7 +4,6 @@ import io
 import math
 import re
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -13,11 +12,9 @@ from typing import Any
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import win32_backend as wb
+from . import linux_backend as wb
 from .desktop import DesktopController
 from .perception import _collect_ocr_elements, match_elements
-
-_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
 
 # Cache recently placed device canvas-normalized coordinates (0..1000) across turns
 _RECENT_PT_NORM: dict[str, tuple[float, float]] = {}
@@ -928,7 +925,7 @@ def build_packet_tracer_topology(
                 state = "connected"
                 if before_snap is not None:
                     before_arr, ox, oy = before_snap
-                    desktop.move_physical_pointer(probe[0], probe[1])
+                    wb.move_pointer(probe[0], probe[1])
                     time.sleep(0.06)
                     after_snap = _capture_canvas()
                     if after_snap is not None:
@@ -947,7 +944,7 @@ def build_packet_tracer_topology(
                                     pre_hover_ms=105,
                                 )
                                 time.sleep(0.12)
-                                desktop.move_physical_pointer(probe[0], probe[1])
+                                wb.move_pointer(probe[0], probe[1])
                                 time.sleep(0.06)
                                 retry_snap = _capture_canvas()
                                 if retry_snap is None:
@@ -962,7 +959,7 @@ def build_packet_tracer_topology(
                                 time.sleep(0.12)
                                 desktop.click(pt2[0], pt2[1], restore_cursor=False, glide_ms=step_glide, label=f"Ke {to}", pre_hover_ms=95)
                                 time.sleep(0.12)
-                                desktop.move_physical_pointer(probe[0], probe[1])
+                                wb.move_pointer(probe[0], probe[1])
                                 time.sleep(0.06)
                                 retry_snap = _capture_canvas()
                                 if retry_snap is not None:
@@ -1163,7 +1160,6 @@ def _ocr_cli_lines(img: Image.Image) -> list[str]:
             input=buf.getvalue(),
             capture_output=True,
             timeout=5.0,
-            creationflags=_CREATE_NO_WINDOW,
         )
         txt = proc.stdout.decode("utf-8", errors="replace")
     except Exception:

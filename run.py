@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import ctypes
 import json
 import socket
 import sys
@@ -12,17 +11,8 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent import win32_backend as wb
+from agent import linux_backend as wb
 from agent.bridge import PORT_FILE, AgentBridge
-
-
-def _show_windows_error(title: str, message: str) -> None:
-    print(f"[{title}] {message}", file=sys.stderr)
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.user32.MessageBoxW(0, message, title, 0x10)
-        except Exception:
-            pass
 
 
 def _probe_existing_instance(timeout: float = 0.6) -> int | None:
@@ -83,7 +73,7 @@ def _run_headless() -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Kursor AI Agent for Windows 11")
+    parser = argparse.ArgumentParser(description="Kursor AI Agent for Linux (Wayland/Hyprland)")
     parser.add_argument(
         "--tray",
         "--hidden",
@@ -133,11 +123,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from ui.overlay import run_overlay_app
     except ModuleNotFoundError as e:
-        _show_windows_error(
-            "Dependensi Belum Lengkap",
-            f"Paket Python belum terpasang ({e}).\n\n"
-            "Jalankan install.bat terlebih dahulu atau jalankan:\n"
+        print(
+            f"[Dependensi Belum Lengkap] Paket Python belum terpasang ({e}).\n"
+            "Jalankan ./install.sh terlebih dahulu atau jalankan:\n"
             "pip install -r requirements.txt",
+            file=sys.stderr,
         )
         return 1
 
