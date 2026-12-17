@@ -92,13 +92,13 @@ class EventSignalBus(QObject):
 
 
 class AiCursorIndicator(QWidget):
-    """Tiny 32x32 click-through AI cursor widget that follows target coordinates without blocking the screen."""
+    """Pure 24x28 visual cursor arrow that slides smoothly between simulated click positions."""
 
     def __init__(self, state: "OverlayCoordinator") -> None:
         super().__init__()
         self._state = state
         self._hypr_configured = False
-        self._last_render_state: tuple[int, int, float, str] | None = None
+        self._last_render_state: tuple[int, int, str] | None = None
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -111,7 +111,7 @@ class AiCursorIndicator(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setWindowTitle("Cursor-ai-cursor")
-        self.setFixedSize(32, 32)
+        self.setFixedSize(24, 28)
 
     def _configure_hyprland(self) -> None:
         if self._hypr_configured:
@@ -119,12 +119,13 @@ class AiCursorIndicator(QWidget):
         self._hypr_configured = True
         tx = int(self._state.render_x) - 2
         ty = int(self._state.render_y) - 2
-        wb.configure_overlay_window(self.windowTitle(), tx, ty, 32, 32)
+        wb.configure_overlay_window(self.windowTitle(), tx, ty, 24, 28)
         self._last_hypr_pos = (tx, ty)
         self._last_hypr_move_ts = time.monotonic()
+        self.setWindowOpacity(1.0)
 
     def sync(self) -> None:
-        # Hide during screenshots (capture_hidden) and synthetic input (input_shield) so the 32x32
+        # Hide during screenshots (capture_hidden) and synthetic input (input_shield) so the 24x28
         # overlay never appears in captures or intercepts an OS click at the target coordinate.
         should_show = (
             not self._state.capture_hidden
@@ -142,9 +143,11 @@ class AiCursorIndicator(QWidget):
         if not was_visible or (tx, ty) != (self.x(), self.y()):
             self.move(tx, ty)
         if not was_visible:
+            if not self._hypr_configured:
+                self.setWindowOpacity(0.0)
             self.show()
             if not self._hypr_configured:
-                QTimer.singleShot(60, self._configure_hyprland)
+                QTimer.singleShot(15, self._configure_hyprland)
         elif self._hypr_configured:
             # Wayland ignores QWidget.move() on top-level windows; position via Hyprland's socket,
             # throttled to ~20 Hz while in flight to avoid flooding the compositor.
@@ -154,7 +157,7 @@ class AiCursorIndicator(QWidget):
                 self._last_hypr_pos = (tx, ty)
                 self._last_hypr_move_ts = now
                 wb.move_overlay_window(self.windowTitle(), tx, ty)
-        cur_state = (tx, ty, self._state.ripple_life, self._state.accent_color)
+        cur_state = (tx, ty, self._state.accent_color)
         if not was_visible or cur_state != self._last_render_state:
             self._last_render_state = cur_state
             self.update()
@@ -164,18 +167,7 @@ class AiCursorIndicator(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        accent = QColor(self._state.accent_color)
-
-        if self._state.ripple_life > 0.01:
-            prog = 1.0 - self._state.ripple_life
-            rad = 4.0 + 11.0 * prog
-            rc = QColor(self._state.ripple_color)
-            rc.setAlphaF(0.85 * self._state.ripple_life)
-            painter.setPen(QPen(rc, 2.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(2.0, 2.0), rad, rad)
-
-        _paint_pointer_arrow(painter, 2.0, 2.0, accent, 1.0)
+        _paint_pointer_arrow(painter, 2.0, 2.0, QColor(self._state.accent_color), 1.0)
 
 
 class OverlayCoordinator(QObject):
@@ -199,9 +191,6 @@ class OverlayCoordinator(QObject):
         self.vel_x: float = 0.0
         self.vel_y: float = 0.0
         self.in_flight: bool = False
-
-        self.ripple_life: float = 0.0
-        self.ripple_color: str = "#38bdf8"
 
         self.status: str = "idle"
         self.capture_hidden: bool = False
@@ -322,11 +311,6 @@ class OverlayCoordinator(QObject):
             self.target_y = float(ev.get("y", self.target_y))
             self._ensure_ticking()
         elif t == "cursor_action":
-            act = ev.get("action")
-            btn = ev.get("button")
-            self.ripple_color = "#f59e0b" if btn == "right" else ("#a78bfa" if act == "scroll" else self.accent_color)
-            self.ripple_life = 1.0
-            self._sync_cursor()
             self._ensure_ticking()
         elif t == "capture_hide":
             self.capture_hidden = bool(ev.get("hidden"))
@@ -390,13 +374,9 @@ class OverlayCoordinator(QObject):
             self.in_flight = False
             dirty = True
 
-        if self.ripple_life > 0.0:
-            self.ripple_life = max(0.0, self.ripple_life - 0.08)
-            dirty = True
-
         if dirty:
             self._sync_cursor()
-        if not dirty and not self.in_flight and self.ripple_life == 0.0:
+        if not dirty and not self.in_flight:
             self.tick_timer.stop()
 
     def quit_app(self) -> None:
