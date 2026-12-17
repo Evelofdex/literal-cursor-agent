@@ -57,6 +57,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cursor_name": "Type here...",
     "cursor_accent": "#38bdf8",
     "screenshot_width": 1440,
+    "ui_theme": "blue",
+    "ui_font_scale": 1.0,
+    "ui_scale": 1.0,
 }
 
 

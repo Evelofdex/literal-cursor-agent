@@ -548,7 +548,7 @@ class TestSettingsAndConnectionErrors(unittest.TestCase):
         ctrl_src = (ROOT / "ui" / "control_window.py").read_text(encoding="utf-8")
         self.assertIn("class ControlWindow(QWidget):", ctrl_src)
         self.assertIn("Save & Apply", ctrl_src)
-        self.assertIn("root.addLayout(footer)", ctrl_src)
+        self.assertIn("outer.addLayout(footer)", ctrl_src)
         self.assertIn("btn_toggle_key", ctrl_src)
         overlay_src = (ROOT / "ui" / "overlay.py").read_text(encoding="utf-8")
         self.assertIn("ControlWindow", overlay_src)

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
 from agent import linux_backend as wb
 from agent.bridge import AgentBridge
-from ui.control_window import ControlWindow, apply_dark_fusion_palette
+from ui.control_window import ControlWindow, apply_app_palette
 
 
 def _paint_pointer_arrow(painter: QPainter, x: float, y: float, fill_col: QColor, scale_factor: float = 1.0) -> None:
@@ -405,11 +405,12 @@ class OverlayCoordinator(QObject):
 
 def run_overlay_app(start_dismissed: bool = False) -> int:
     app = QApplication(sys.argv)
-    apply_dark_fusion_palette(app)
+    bridge = AgentBridge()
+    cfg0 = bridge.get_config()
+    apply_app_palette(app, str(cfg0.get("ui_theme") or "blue"), str(cfg0.get("cursor_accent") or "#38bdf8"))
     app.setQuitOnLastWindowClosed(False)
     app.setApplicationName("Kursor AI Agent")
 
-    bridge = AgentBridge()
     coord = OverlayCoordinator(app, bridge)
     bridge.start()
     if start_dismissed:
