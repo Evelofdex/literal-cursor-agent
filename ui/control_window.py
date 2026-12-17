@@ -147,6 +147,11 @@ class ControlWindow(QWidget):
         self._mcp_timer.stop()
         super().hideEvent(event)
 
+    def closeEvent(self, event) -> None:
+        # Hide to tray instead of destroying the window so it can always be reopened.
+        event.ignore()
+        self.hide()
+
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(14, 14, 14, 14)
