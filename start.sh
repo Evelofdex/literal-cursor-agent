@@ -9,6 +9,32 @@ if [[ ! -x .venv/bin/python ]]; then
   exit 1
 fi
 
+DETACH=0
+PASS_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    --detach|-d)
+      DETACH=1
+      ;;
+    --_detached)
+      DETACH=0
+      ;;
+    *)
+      PASS_ARGS+=("$arg")
+      ;;
+  esac
+done
+
+if (( DETACH == 1 )); then
+  LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cursor-ai-agent"
+  mkdir -p "$LOG_DIR"
+  LOG_FILE="$LOG_DIR/app.log"
+  setsid "$ROOT_DIR/start.sh" --_detached "${PASS_ARGS[@]}" >"$LOG_FILE" 2>&1 < /dev/null &
+  BG_PID=$!
+  echo "Kursor AI Agent started in background (PID $BG_PID). Log: $LOG_FILE"
+  exit 0
+fi
+
 YDOTOOLD_PID=""
 cleanup() {
   if [[ -n "${YDOTOOLD_PID}" ]] && kill -0 "${YDOTOOLD_PID}" 2>/dev/null; then
@@ -34,4 +60,4 @@ if ! pgrep -x ydotoold >/dev/null 2>&1; then
   fi
 fi
 
-.venv/bin/python run.py "$@"
+.venv/bin/python run.py "${PASS_ARGS[@]}"
