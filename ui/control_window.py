@@ -156,7 +156,7 @@ class ControlWindow(QWidget):
         hdr = QHBoxLayout()
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        self.lbl_title = QLabel("Kursor AI Agent", self)
+        self.lbl_title = QLabel("Cursor AI Agent", self)
         self.lbl_sub = QLabel("Choose how the desktop agent is powered", self)
         title_col.addWidget(self.lbl_title)
         title_col.addWidget(self.lbl_sub)

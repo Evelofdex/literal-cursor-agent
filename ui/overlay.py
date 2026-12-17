@@ -110,7 +110,7 @@ class AiCursorIndicator(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setWindowTitle("kursor-ai-cursor")
+        self.setWindowTitle("Cursor-ai-cursor")
         self.setFixedSize(32, 32)
 
     def _configure_hyprland(self) -> None:
@@ -260,7 +260,7 @@ class OverlayCoordinator(QObject):
         menu.addSeparator()
         menu.addAction(a_quit)
         self.tray.setContextMenu(menu)
-        self.tray.setToolTip("Kursor AI Agent")
+        self.tray.setToolTip("Cursor AI Agent")
         self.tray.activated.connect(
             lambda reason: self.bridge.handle_command({"cmd": "ui", "action": "toggle"})
             if reason == QSystemTrayIcon.ActivationReason.Trigger
@@ -413,7 +413,7 @@ def run_overlay_app(start_dismissed: bool = False) -> int:
     cfg0 = bridge.get_config()
     apply_app_palette(app, str(cfg0.get("ui_theme") or "blue"), str(cfg0.get("cursor_accent") or "#38bdf8"))
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Kursor AI Agent")
+    app.setApplicationName("Cursor AI Agent")
 
     coord = OverlayCoordinator(app, bridge)
     bridge.start()
