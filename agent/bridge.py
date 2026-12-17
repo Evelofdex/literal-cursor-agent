@@ -137,7 +137,7 @@ class AgentBridge:
             btn = str(msg.get("button") or "left")
             clicks = int(msg.get("clicks", 1))
             restore = bool(msg.get("restore_cursor", cfg.get("restore_cursor", True)))
-            glide_ms = int(cfg.get("glide_ms", 110))
+            glide_ms = 0
             res = self.desktop.click(x, y, button=btn, clicks=clicks, restore_cursor=restore, glide_ms=glide_ms)
             return {"ok": True, **res}
 
@@ -149,7 +149,7 @@ class AgentBridge:
             y2 = int(msg["y2"])
             btn = str(msg.get("button") or "left")
             restore = bool(msg.get("restore_cursor", cfg.get("restore_cursor", True)))
-            glide_ms = int(cfg.get("glide_ms", 110))
+            glide_ms = 0
             res = self.desktop.drag(x1, y1, x2, y2, button=btn, restore_cursor=restore, glide_ms=glide_ms)
             return {"ok": True, **res}
 
@@ -160,7 +160,7 @@ class AgentBridge:
             dy = int(msg.get("dy", 0))
             dx = int(msg.get("dx", 0))
             restore = bool(msg.get("restore_cursor", cfg.get("restore_cursor", True)))
-            glide_ms = int(cfg.get("glide_ms", 110))
+            glide_ms = 0
             res = self.desktop.scroll(x, y, dy, dx=dx, restore_cursor=restore, glide_ms=glide_ms)
             return {"ok": True, **res}
 
