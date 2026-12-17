@@ -125,7 +125,7 @@ class ControlWindow(QWidget):
         self._last_mcp_render_key: Any = None
         self._models_state: str = "idle"  # idle | ok | err
 
-        self.setWindowTitle("Kursor AI Agent — Control Center")
+        self.setWindowTitle("Cursor AI Agent — Control Center")
         self.setMinimumSize(460, 480)
         self.resize(560, 660)
 
