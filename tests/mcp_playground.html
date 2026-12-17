@@ -13,13 +13,14 @@
       --text: #f8fafc;
       --muted: #94a3b8;
       --accent: #38bdf8;
+      --warn: #f59e0b;
       --ok: #34d399;
       --ok-bg: rgba(6, 78, 59, 0.45);
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 24px;
+      padding: 16px;
       font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
@@ -28,7 +29,7 @@
       max-width: 980px;
       margin: 0 auto;
       display: grid;
-      gap: 16px;
+      gap: 12px;
     }
     header {
       display: flex;
@@ -37,17 +38,17 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 18px;
+      padding: 12px 16px;
     }
-    h1 { margin: 0; font-size: 18px; }
-    .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    h1 { margin: 0; font-size: 17px; }
+    .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
     .score {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
     .badge {
-      padding: 6px 12px;
+      padding: 5px 11px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
@@ -62,8 +63,8 @@
     }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 16px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
       transition: opacity 0.15s;
     }
     .grid.locked {
@@ -75,21 +76,21 @@
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 16px;
+      padding: 13px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
     }
     .card-hdr {
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
-    .card h2 { margin: 0; font-size: 14px; }
+    .card h2 { margin: 0; font-size: 13px; }
     .pill {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 700;
-      padding: 3px 8px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: #1e293b;
       color: var(--muted);
@@ -104,8 +105,8 @@
       color: var(--text);
       border: 1px solid #334155;
       border-radius: 8px;
-      padding: 9px 14px;
-      font-size: 13px;
+      padding: 7px 11px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -115,52 +116,62 @@
       color: #090d16;
       border: none;
     }
+    button.hit {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border: 1px solid var(--ok);
+    }
     input[type="text"] {
       width: 100%;
       background: var(--surface);
       color: var(--text);
       border: 1px solid #334155;
       border-radius: 8px;
-      padding: 9px 11px;
-      font-size: 13px;
+      padding: 8px 10px;
+      font-size: 12px;
       outline: none;
     }
     input[type="text"]:focus { border-color: var(--accent); }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
     .log {
-      font-size: 12px;
+      font-size: 11px;
       color: var(--muted);
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px 10px;
-      min-height: 34px;
+      padding: 6px 9px;
+      min-height: 28px;
+    }
+    .code-chip {
+      font-family: monospace;
+      color: var(--accent);
+      font-weight: 700;
     }
 
     /* Scrollable box */
     .scroll-box {
-      height: 170px;
+      height: 148px;
       overflow-y: auto;
       background: var(--surface);
       border: 1px solid #334155;
       border-radius: 8px;
-      padding: 8px;
+      padding: 6px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
     }
     .scroll-item {
-      padding: 8px 10px;
+      padding: 6px 9px;
       background: #162033;
       border-radius: 6px;
-      font-size: 12px;
+      font-size: 11px;
       color: #cbd5e1;
     }
 
     /* Drag & Drop arena */
     .drag-arena {
       position: relative;
-      height: 180px;
+      height: 148px;
       background: var(--surface);
       border: 1px solid #334155;
       border-radius: 10px;
@@ -169,17 +180,17 @@
     }
     .drop-zone {
       position: absolute;
-      right: 18px;
-      top: 30px;
-      width: 140px;
-      height: 120px;
+      right: 12px;
+      top: 22px;
+      width: 118px;
+      height: 104px;
       border: 2px dashed #475569;
       border-radius: 10px;
       display: flex;
       align-items: center;
       justify-content: center;
       text-align: center;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
       color: var(--muted);
       transition: border-color 0.15s, background 0.15s;
@@ -196,10 +207,10 @@
     }
     .drag-box {
       position: absolute;
-      left: 18px;
-      top: 50px;
-      width: 96px;
-      height: 80px;
+      left: 12px;
+      top: 38px;
+      width: 84px;
+      height: 70px;
       background: var(--accent);
       color: #090d16;
       border-radius: 10px;
@@ -207,31 +218,63 @@
       align-items: center;
       justify-content: center;
       font-weight: 800;
-      font-size: 13px;
+      font-size: 12px;
       cursor: grab;
       touch-action: none;
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
     }
     .drag-box:active { cursor: grabbing; }
+
+    /* Moving target arena */
+    .move-arena {
+      position: relative;
+      height: 148px;
+      background: var(--surface);
+      border: 1px solid #334155;
+      border-radius: 10px;
+      overflow: hidden;
+      user-select: none;
+    }
+    .moving-btn {
+      position: absolute;
+      width: 78px;
+      height: 36px;
+      padding: 0;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      border: none;
+      background: var(--accent);
+      color: #090d16;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    }
+    .moving-btn.medium {
+      background: var(--warn);
+      color: #090d16;
+    }
+    .moving-btn.done {
+      background: var(--ok);
+      color: #090d16;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
       <div>
-        <h1>MCP Desktop Test Playground</h1>
-        <div class="sub">Test click, double-click, right-click, typing, scrolling, and pointer drag &amp; drop</div>
+        <h1>MCP Desktop Test Playground (Advanced)</h1>
+        <div class="sub">Clicks, exact text, mid-scroll seek, drag &amp; drop, moving targets, and ordered sequence</div>
       </div>
       <div class="score">
         <span id="timerBadge" class="badge">0.00 s</span>
-        <span id="scoreBadge" class="badge">0 / 6 Passed</span>
+        <span id="scoreBadge" class="badge">0 / 9 Passed</span>
         <button id="btnStart">Start</button>
         <button id="btnReset">Reset All</button>
       </div>
     </header>
 
     <div class="grid">
-      <!-- 1. Buttons -->
+      <!-- 1. Mouse Clicks -->
       <section class="card">
         <div class="card-hdr">
           <h2>1. Mouse Clicks</h2>
@@ -239,33 +282,36 @@
         </div>
         <div class="row">
           <button id="btnLeft" class="primary">Left Click (0)</button>
-          <button id="btnDouble">Double Click Me</button>
-          <button id="btnRight">Right Click Me</button>
+          <button id="btnDouble">Double Click</button>
+          <button id="btnRight">Right Click</button>
         </div>
         <div id="clickLog" class="log">Waiting for left, double, and right click...</div>
       </section>
 
-      <!-- 2. Typing -->
+      <!-- 2. Exact Text Match -->
       <section class="card">
         <div class="card-hdr">
-          <h2>2. Typing &amp; Enter</h2>
+          <h2>2. Exact Phrase</h2>
           <span id="pillType" class="pill">PENDING</span>
         </div>
-        <input id="txtInput" type="text" placeholder="Type 'hello mcp' and press Enter..." />
+        <div style="font-size:11px;color:var(--muted);">
+          Type <span id="targetPhrase" class="code-chip">agent-sync-42</span> and submit:
+        </div>
+        <input id="txtInput" type="text" placeholder="Type the exact phrase above..." />
         <div class="row">
           <button id="btnSubmitText">Submit Text</button>
         </div>
-        <div id="typeLog" class="log">Waiting for text input...</div>
+        <div id="typeLog" class="log">Waiting for exact phrase...</div>
       </section>
 
-      <!-- 3. Scrolling -->
+      <!-- 3. Mid-Scroll Seek -->
       <section class="card">
         <div class="card-hdr">
-          <h2>3. Scrollable List</h2>
+          <h2>3. Mid-Scroll Seek</h2>
           <span id="pillScroll" class="pill">PENDING</span>
         </div>
         <div id="scrollBox" class="scroll-box"></div>
-        <div id="scrollLog" class="log">Scroll down to Item 30 and click "Reached Bottom".</div>
+        <div id="scrollLog" class="log">Find and click "Target #23" (End overshoots!).</div>
       </section>
 
       <!-- 4. Drag & Drop -->
@@ -278,12 +324,42 @@
           <div id="dropZone" class="drop-zone">DROP TARGET</div>
           <div id="dragBox" class="drag-box">DRAG ME</div>
         </div>
-        <div id="dragLog" class="log">Drag the blue box into DROP TARGET.</div>
+        <div id="dragLog" class="log">Drag DRAG ME into DROP TARGET.</div>
+      </section>
+
+      <!-- 5. Moving Targets (Slow -> Medium) -->
+      <section class="card">
+        <div class="card-hdr">
+          <h2>5. Moving Targets</h2>
+          <span id="pillMoving" class="pill">PENDING</span>
+        </div>
+        <div id="moveArena" class="move-arena">
+          <button id="btnMoving" class="moving-btn">SLOW</button>
+        </div>
+        <div id="moveLog" class="log">Step 1/2: Click the SLOW moving target.</div>
+      </section>
+
+      <!-- 6. Ordered Sequence -->
+      <section class="card">
+        <div class="card-hdr">
+          <h2>6. Sequence (1 → 2 → 3)</h2>
+          <span id="pillSeq" class="pill">PENDING</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);">
+          Click in strict order: <span class="code-chip">1 → 2 → 3</span>
+        </div>
+        <div class="row" id="seqRow">
+          <button data-seq="3">3: Gamma</button>
+          <button data-seq="1">1: Alpha</button>
+          <button data-seq="2">2: Beta</button>
+        </div>
+        <div id="seqLog" class="log">Progress: 0 / 3 (wrong order resets)</div>
       </section>
     </div>
   </div>
 
   <script>
+    const TARGET_PHRASE = "agent-sync-42";
     const state = {
       left: 0,
       dbl: false,
@@ -291,6 +367,9 @@
       typed: false,
       scrolled: false,
       dragged: false,
+      slowHit: false,
+      medHit: false,
+      seqDone: false,
     };
 
     const scoreBadge = document.getElementById("scoreBadge");
@@ -301,6 +380,8 @@
     const pillType = document.getElementById("pillType");
     const pillScroll = document.getElementById("pillScroll");
     const pillDrag = document.getElementById("pillDrag");
+    const pillMoving = document.getElementById("pillMoving");
+    const pillSeq = document.getElementById("pillSeq");
 
     let timerStart = 0;
     let timerId = null;
@@ -369,11 +450,14 @@
         state.typed,
         state.scrolled,
         state.dragged,
+        state.slowHit,
+        state.medHit,
+        state.seqDone,
       ];
       const passed = checks.filter(Boolean).length;
-      scoreBadge.textContent = `${passed} / 6 Passed`;
-      scoreBadge.classList.toggle("all-ok", passed === 6);
-      if (passed === 6) stopTimer();
+      scoreBadge.textContent = `${passed} / 9 Passed`;
+      scoreBadge.classList.toggle("all-ok", passed === 9);
+      if (passed === 9) stopTimer();
 
       const clicksOk = state.left > 0 && state.dbl && state.right;
       pillClicks.textContent = clicksOk ? "PASS" : "PENDING";
@@ -387,6 +471,13 @@
 
       pillDrag.textContent = state.dragged ? "PASS" : "PENDING";
       pillDrag.classList.toggle("pass", state.dragged);
+
+      const movingOk = state.slowHit && state.medHit;
+      pillMoving.textContent = movingOk ? "PASS" : (state.slowHit ? "1 / 2" : "PENDING");
+      pillMoving.classList.toggle("pass", movingOk);
+
+      pillSeq.textContent = state.seqDone ? "PASS" : "PENDING";
+      pillSeq.classList.toggle("pass", state.seqDone);
     }
 
     // 1. Clicks
@@ -406,63 +497,71 @@
     });
     btnDouble.addEventListener("dblclick", () => {
       state.dbl = true;
-      btnDouble.textContent = "Double Clicked!";
+      btnDouble.textContent = "Double OK";
       renderClickLog();
       updateScore();
     });
     btnRight.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       state.right = true;
-      btnRight.textContent = "Right Clicked!";
+      btnRight.textContent = "Right OK";
       renderClickLog();
       updateScore();
     });
 
-    // 2. Typing
+    // 2. Exact Phrase
     const txtInput = document.getElementById("txtInput");
     const btnSubmitText = document.getElementById("btnSubmitText");
     const typeLog = document.getElementById("typeLog");
 
     function submitTyped() {
       const val = txtInput.value.trim();
-      if (!val) return;
-      state.typed = true;
-      typeLog.textContent = `Submitted: "${val}"`;
-      updateScore();
+      if (val === TARGET_PHRASE) {
+        state.typed = true;
+        typeLog.textContent = `Matched: "${val}"`;
+        updateScore();
+      } else {
+        typeLog.textContent = `Mismatch ("${val || "empty"}") — need "${TARGET_PHRASE}"`;
+      }
     }
     btnSubmitText.addEventListener("click", submitTyped);
     txtInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") submitTyped();
     });
 
-    // 3. Scrollable list
+    // 3. Mid-Scroll Seek (Target #23 out of 40)
     const scrollBox = document.getElementById("scrollBox");
     const scrollLog = document.getElementById("scrollLog");
-    for (let i = 1; i <= 30; i++) {
-      const div = document.createElement("div");
-      div.className = "scroll-item";
-      div.textContent = `Scrollable Item #${i}`;
-      scrollBox.appendChild(div);
+    for (let i = 1; i <= 40; i++) {
+      if (i === 23) {
+        const btnMid = document.createElement("button");
+        btnMid.id = "btnMidTarget";
+        btnMid.textContent = "Target #23 (Click Me!)";
+        btnMid.className = "primary";
+        btnMid.addEventListener("click", () => {
+          state.scrolled = true;
+          btnMid.textContent = "Target #23 Hit!";
+          scrollLog.textContent = "Target #23 clicked!";
+          updateScore();
+        });
+        scrollBox.appendChild(btnMid);
+      } else {
+        const div = document.createElement("div");
+        div.className = "scroll-item";
+        div.textContent = `Scrollable Item #${i}`;
+        scrollBox.appendChild(div);
+      }
     }
-    const btnBottom = document.createElement("button");
-    btnBottom.textContent = "Reached Bottom";
-    btnBottom.className = "primary";
-    btnBottom.addEventListener("click", () => {
-      state.scrolled = true;
-      scrollLog.textContent = "Bottom button clicked!";
-      updateScore();
-    });
-    scrollBox.appendChild(btnBottom);
 
     scrollBox.addEventListener("scroll", () => {
       const max = Math.max(1, scrollBox.scrollHeight - scrollBox.clientHeight);
       const pct = Math.round((scrollBox.scrollTop / max) * 100);
       if (!state.scrolled) {
-        scrollLog.textContent = `Scroll: ${pct}% — click "Reached Bottom" at the end.`;
+        scrollLog.textContent = `Scroll: ${pct}% — find "Target #23" (End overshoots!)`;
       }
     });
 
-    // 4. Pointer-based Drag & Drop (works reliably with real OS mouse_drag)
+    // 4. Pointer-based Drag & Drop
     const dragArena = document.getElementById("dragArena");
     const dragBox = document.getElementById("dragBox");
     const dropZone = document.getElementById("dropZone");
@@ -500,7 +599,7 @@
       dropZone.classList.toggle("hover", isOverDropZone());
     });
 
-    dragBox.addEventListener("pointerup", (e) => {
+    dragBox.addEventListener("pointerup", () => {
       if (!dragging) return;
       dragging = false;
       dropZone.classList.remove("hover");
@@ -509,16 +608,97 @@
         dropZone.classList.add("dropped");
         dropZone.textContent = "DROPPED!";
         dragLog.textContent = "Drag & drop succeeded!";
-        // Snap inside drop zone
         dragBox.style.left = `${dropZone.offsetLeft + (dropZone.offsetWidth - dragBox.offsetWidth) / 2}px`;
         dragBox.style.top = `${dropZone.offsetTop + (dropZone.offsetHeight - dragBox.offsetHeight) / 2}px`;
         updateScore();
       } else {
-        dragLog.textContent = "Missed target — drag blue box into DROP TARGET.";
+        dragLog.textContent = "Missed target — drag DRAG ME into DROP TARGET.";
       }
     });
 
-    // Reset
+    // 5. Moving Targets (Slow -> Medium)
+    const moveArena = document.getElementById("moveArena");
+    const btnMoving = document.getElementById("btnMoving");
+    const moveLog = document.getElementById("moveLog");
+
+    let mvX = 16;
+    let mvY = 56;
+    let mvVx = 52;   // px/sec (slow)
+    let mvVy = 26;
+    let lastFrame = performance.now();
+
+    function animateMoving(now) {
+      const dt = Math.min(0.05, (now - lastFrame) / 1000);
+      lastFrame = now;
+      if (started && !(state.slowHit && state.medHit)) {
+        const maxX = Math.max(10, moveArena.clientWidth - btnMoving.offsetWidth - 8);
+        const maxY = Math.max(10, moveArena.clientHeight - btnMoving.offsetHeight - 8);
+        mvX += mvVx * dt;
+        mvY += mvVy * dt;
+        if (mvX <= 8) { mvX = 8; mvVx = Math.abs(mvVx); }
+        if (mvX >= maxX) { mvX = maxX; mvVx = -Math.abs(mvVx); }
+        if (mvY <= 8) { mvY = 8; mvVy = Math.abs(mvVy); }
+        if (mvY >= maxY) { mvY = maxY; mvVy = -Math.abs(mvVy); }
+      }
+      btnMoving.style.left = `${Math.round(mvX)}px`;
+      btnMoving.style.top = `${Math.round(mvY)}px`;
+      requestAnimationFrame(animateMoving);
+    }
+    requestAnimationFrame(animateMoving);
+
+    btnMoving.addEventListener("click", () => {
+      if (!state.slowHit) {
+        state.slowHit = true;
+        btnMoving.textContent = "MEDIUM";
+        btnMoving.classList.add("medium");
+        mvVx = mvVx >= 0 ? 125 : -125;
+        mvVy = mvVy >= 0 ? 68 : -68;
+        moveLog.textContent = "Step 2/2: Hit! Now click the MEDIUM target.";
+        updateScore();
+      } else if (!state.medHit) {
+        state.medHit = true;
+        btnMoving.textContent = "CAUGHT!";
+        btnMoving.classList.remove("medium");
+        btnMoving.classList.add("done");
+        moveLog.textContent = "Both SLOW & MEDIUM targets caught!";
+        updateScore();
+      }
+    });
+
+    // 6. Ordered Sequence (1 -> 2 -> 3)
+    const seqRow = document.getElementById("seqRow");
+    const seqLog = document.getElementById("seqLog");
+    let seqStep = 0;
+
+    function resetSeqUI() {
+      seqStep = 0;
+      for (const b of seqRow.querySelectorAll("button")) {
+        b.classList.remove("hit");
+      }
+    }
+
+    for (const b of seqRow.querySelectorAll("button")) {
+      b.addEventListener("click", () => {
+        if (state.seqDone) return;
+        const num = Number(b.dataset.seq);
+        if (num === seqStep + 1) {
+          seqStep = num;
+          b.classList.add("hit");
+          if (seqStep === 3) {
+            state.seqDone = true;
+            seqLog.textContent = "Sequence 1 → 2 → 3 completed!";
+            updateScore();
+          } else {
+            seqLog.textContent = `Progress: ${seqStep} / 3`;
+          }
+        } else {
+          resetSeqUI();
+          seqLog.textContent = `Wrong order (clicked ${num}) — reset to 0 / 3!`;
+        }
+      });
+    }
+
+    // Reset All
     document.getElementById("btnReset").addEventListener("click", () => {
       state.left = 0;
       state.dbl = false;
@@ -526,19 +706,40 @@
       state.typed = false;
       state.scrolled = false;
       state.dragged = false;
+      state.slowHit = false;
+      state.medHit = false;
+      state.seqDone = false;
+
       btnLeft.textContent = "Left Click (0)";
-      btnDouble.textContent = "Double Click Me";
-      btnRight.textContent = "Right Click Me";
+      btnDouble.textContent = "Double Click";
+      btnRight.textContent = "Right Click";
       clickLog.textContent = "Waiting for left, double, and right click...";
+
       txtInput.value = "";
-      typeLog.textContent = "Waiting for text input...";
+      typeLog.textContent = "Waiting for exact phrase...";
+
       scrollBox.scrollTop = 0;
-      scrollLog.textContent = 'Scroll down to Item 30 and click "Reached Bottom".';
-      dragBox.style.left = "18px";
-      dragBox.style.top = "50px";
+      const midBtn = document.getElementById("btnMidTarget");
+      if (midBtn) midBtn.textContent = "Target #23 (Click Me!)";
+      scrollLog.textContent = 'Find and click "Target #23" (End overshoots!).';
+
+      dragBox.style.left = "12px";
+      dragBox.style.top = "38px";
       dropZone.classList.remove("dropped", "hover");
       dropZone.textContent = "DROP TARGET";
-      dragLog.textContent = "Drag the blue box into DROP TARGET.";
+      dragLog.textContent = "Drag DRAG ME into DROP TARGET.";
+
+      mvX = 16;
+      mvY = 56;
+      mvVx = 52;
+      mvVy = 26;
+      btnMoving.textContent = "SLOW";
+      btnMoving.classList.remove("medium", "done");
+      moveLog.textContent = "Step 1/2: Click the SLOW moving target.";
+
+      resetSeqUI();
+      seqLog.textContent = "Progress: 0 / 3 (wrong order resets)";
+
       resetTimer();
       updateScore();
     });
