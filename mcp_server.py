@@ -413,13 +413,13 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         matches = [
             {
                 "text": el.text,
-                "x": rx + round(el.cx * rw / 1000.0),
-                "y": ry + round(el.cy * rh / 1000.0),
+                "x": rx + round(el.x * rw / 1000.0),
+                "y": ry + round(el.y * rh / 1000.0),
                 "box": [
-                    rx + round(el.x1 * rw / 1000.0),
-                    ry + round(el.y1 * rh / 1000.0),
-                    rx + round(el.x2 * rw / 1000.0),
-                    ry + round(el.y2 * rh / 1000.0),
+                    rx + round(el.box[0] * rw / 1000.0),
+                    ry + round(el.box[1] * rh / 1000.0),
+                    rx + round(el.box[2] * rw / 1000.0),
+                    ry + round(el.box[3] * rh / 1000.0),
                 ],
             }
             for el in hits
