@@ -184,6 +184,30 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "batch_actions",
+        "description": "Execute multiple desktop actions sequentially in a single MCP call (supports mouse_move, mouse_click, mouse_drag, mouse_scroll, type_text, press_hotkey, window_action, clipboard, or sleep).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "type": "array",
+                    "description": "Ordered list of {tool, args} steps (max 30).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string"},
+                            "args": {"type": "object", "default": {}},
+                        },
+                        "required": ["tool"],
+                    },
+                },
+                "delay_ms": {"type": "integer", "default": 40, "description": "Pause in ms between steps."},
+            },
+            "required": ["actions"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -380,6 +404,30 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             for el in hits
         ]
         return _text_result({"ok": True, "region": {"x": rx, "y": ry, "w": rw, "h": rh}, "count": len(matches), "matches": matches})
+    if name == "batch_actions":
+        steps = list(args.get("actions") or [])[:30]
+        step_delay = max(0, min(1000, int(args.get("delay_ms", 40)))) / 1000.0
+        results: list[dict[str, Any]] = []
+        for idx, step in enumerate(steps):
+            sub_tool = str(step.get("tool") or "")
+            sub_args = dict(step.get("args") or {})
+            if sub_tool == "sleep":
+                sec = max(0.0, min(5.0, float(sub_args.get("seconds", float(sub_args.get("ms", 100)) / 1000.0))))
+                time.sleep(sec)
+                results.append({"tool": "sleep", "ok": True, "seconds": sec})
+            elif sub_tool in ("batch_actions", "screenshot", "find_text"):
+                raise ValueError(f"Tool {sub_tool!r} cannot be nested inside batch_actions")
+            else:
+                res = _call_tool(sub_tool, sub_args)
+                txt = res.get("content", [{}])[0].get("text", "{}")
+                try:
+                    parsed = json.loads(txt)
+                except Exception:
+                    parsed = {"text": txt}
+                results.append({"tool": sub_tool, **parsed})
+            if step_delay > 0 and idx + 1 < len(steps):
+                time.sleep(step_delay)
+        return _text_result({"ok": True, "executed": len(results), "results": results})
     raise ValueError(f"Unknown tool: {name}")
 
 
