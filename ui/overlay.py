@@ -124,6 +124,8 @@ class AiCursorIndicator(QWidget):
         self._last_hypr_move_ts = time.monotonic()
 
     def sync(self) -> None:
+        # Hide during screenshots (capture_hidden) and synthetic input (input_shield) so the 32x32
+        # overlay never appears in captures or intercepts an OS click at the target coordinate.
         should_show = (
             not self._state.capture_hidden
             and not self._state.input_shield
@@ -144,6 +146,8 @@ class AiCursorIndicator(QWidget):
             if not self._hypr_configured:
                 QTimer.singleShot(60, self._configure_hyprland)
         elif self._hypr_configured:
+            # Wayland ignores QWidget.move() on top-level windows; position via Hyprland's socket,
+            # throttled to ~20 Hz while in flight to avoid flooding the compositor.
             last_pos = getattr(self, "_last_hypr_pos", None)
             now = time.monotonic()
             if last_pos != (tx, ty) and (now - getattr(self, "_last_hypr_move_ts", 0.0) >= 0.05 or not self._state.in_flight):

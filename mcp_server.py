@@ -236,6 +236,7 @@ def _text_result(payload: Any) -> dict[str, Any]:
 
 
 def _bridge_call(payload: dict[str, Any], timeout: float = 10.0) -> dict[str, Any] | None:
+    """Forward an action to the running AgentBridge TCP server so the AI cursor & restore_cursor apply."""
     try:
         if not PORT_FILE.exists():
             return None
