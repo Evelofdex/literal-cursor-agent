@@ -23,14 +23,11 @@ python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
 
-echo "==> Building start.bin launcher..."
-if command -v gcc >/dev/null 2>&1; then
-  gcc -O2 -Wall -Wextra -o start.bin launcher.c
-else
-  echo "Warning: gcc not found; skipping start.bin build." >&2
-fi
-
 echo ""
-echo "Done! Start the agent (detached) with:"
-echo "  ./start.bin"
-echo "  ./start.bin --headless"
+echo "Done! To use mouse/keyboard input on Wayland, make sure ydotoold is running:"
+echo "  systemctl --user enable --now ydotool"
+echo "  (or run: ydotoold &)"
+echo ""
+echo "Start the agent with:"
+echo "  ./start.sh"
+echo "  ./start.sh --headless"
