@@ -26,6 +26,26 @@ PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "cursor-ai-desktop", "version": "1.0.0"}
 DEFAULT_SHOT_PATH = "/tmp/cursor-ai-mcp-shot.png"
 
+PROMPTS: list[dict[str, Any]] = [
+    {
+        "name": "desktop-control-guide",
+        "description": "Best practices for using cursor-ai-desktop MCP tools (coordinate scaling, batch_actions, find_text, focus, scrolling).",
+        "arguments": [],
+    }
+]
+
+_DESKTOP_GUIDE_TEXT = (
+    "Use cursor-ai-desktop MCP tools efficiently:\n"
+    "1. Call screen_info + screenshot (max_width=2160 for 1:1, or region={x,y,w,h} for fast crops).\n"
+    "2. Map screenshot coordinates (ix, iy) to screen coords: "
+    "sx = region.x + round(ix * region.w / image_size.w), sy = region.y + round(iy * region.h / image_size.h).\n"
+    "3. Use find_text(query=...) to locate exact text/button centers via OCR.\n"
+    "4. Use batch_actions to run static click/focus/type/hotkey sequences in one call.\n"
+    "5. Call window_action(action='focus', target=...) before type_text or press_hotkey (follow_mouse may shift focus).\n"
+    "6. For long lists, click inside and use press_hotkey('pagedown') or 'end'.\n"
+    "7. The blue AI cursor (kursor-ai-cursor) marks the latest MCP action coordinate, separate from the user's real cursor."
+)
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "screen_info",
@@ -492,7 +512,7 @@ def main() -> None:
                     _write_mcp_status(True, client_name, last_tool, connected_at)
                     result: Any = {
                         "protocolVersion": PROTOCOL_VERSION,
-                        "capabilities": {"tools": {}},
+                        "capabilities": {"tools": {}, "prompts": {}},
                         "serverInfo": SERVER_INFO,
                     }
                 elif method == "ping":
@@ -501,6 +521,18 @@ def main() -> None:
                 elif method == "tools/list":
                     _write_mcp_status(True, client_name, last_tool, connected_at)
                     result = {"tools": TOOLS}
+                elif method == "prompts/list":
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    result = {"prompts": PROMPTS}
+                elif method == "prompts/get":
+                    _write_mcp_status(True, client_name, last_tool, connected_at)
+                    pname = str(params.get("name") or "")
+                    if pname != "desktop-control-guide":
+                        raise ValueError(f"Unknown prompt: {pname}")
+                    result = {
+                        "description": PROMPTS[0]["description"],
+                        "messages": [{"role": "user", "content": {"type": "text", "text": _DESKTOP_GUIDE_TEXT}}],
+                    }
                 elif method == "tools/call":
                     tool_name = str(params.get("name", ""))
                     tool_args = dict(params.get("arguments") or {})
