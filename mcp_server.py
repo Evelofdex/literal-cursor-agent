@@ -412,7 +412,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         hits = perception.match_elements(els, query)[:15] if query else els[:40]
         matches = [
             {
-                "text": el.label,
+                "text": el.text,
                 "x": rx + round(el.cx * rw / 1000.0),
                 "y": ry + round(el.cy * rh / 1000.0),
                 "box": [
