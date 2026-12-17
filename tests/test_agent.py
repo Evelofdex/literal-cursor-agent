@@ -545,12 +545,13 @@ class TestSettingsAndConnectionErrors(unittest.TestCase):
             self.assertNotIn("9router", str(ctx.exception))
 
     def test_overlay_settings_pinned_footer_and_focus_guard(self) -> None:
-        src = (ROOT / "ui" / "overlay.py").read_text(encoding="utf-8")
-        self.assertIn("Simpan & Apply", src)
-        self.assertIn("s_outer.addLayout(footer)", src)
-        self.assertIn("btn_toggle_key", src)
-        self.assertIn("if exp and (not st) and self._state.wants_keyboard:", src)
-        self.assertTrue((ROOT / "update.bat").exists())
+        ctrl_src = (ROOT / "ui" / "control_window.py").read_text(encoding="utf-8")
+        self.assertIn("class ControlWindow(QWidget):", ctrl_src)
+        self.assertIn("Save & Apply", ctrl_src)
+        self.assertIn("root.addLayout(footer)", ctrl_src)
+        self.assertIn("btn_toggle_key", ctrl_src)
+        overlay_src = (ROOT / "ui" / "overlay.py").read_text(encoding="utf-8")
+        self.assertIn("ControlWindow", overlay_src)
 
 
 if __name__ == "__main__":

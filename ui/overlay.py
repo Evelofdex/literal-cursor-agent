@@ -183,6 +183,7 @@ class AiCursorIndicator(QWidget):
         super().__init__()
         self._state = state
         self._hypr_configured = False
+        self._last_render_state: tuple[int, int, float, str] | None = None
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -216,13 +217,14 @@ class AiCursorIndicator(QWidget):
         if not should_show:
             if self.isVisible():
                 self.hide()
-                self._hypr_configured = False
             return
 
         tx = int(self._state.render_x) - 2
         ty = int(self._state.render_y) - 2
-        self.move(tx, ty)
-        if not self.isVisible():
+        was_visible = self.isVisible()
+        if not was_visible or (tx, ty) != (self.x(), self.y()):
+            self.move(tx, ty)
+        if not was_visible:
             self.show()
             _set_hwnd_clickthrough(self, clickthrough=True, no_activate=True)
             if not IS_WINDOWS and not self._hypr_configured:
@@ -234,7 +236,10 @@ class AiCursorIndicator(QWidget):
                 self._last_hypr_pos = (tx, ty)
                 self._last_hypr_move_ts = now
                 wb.move_overlay_window(self.windowTitle(), tx, ty)
-        self.update()
+        cur_state = (tx, ty, self._state.ripple_life, self._state.accent_color)
+        if not was_visible or cur_state != self._last_render_state:
+            self._last_render_state = cur_state
+            self.update()
 
     def paintEvent(self, event) -> None:
         if self._state.capture_hidden or self._state.input_shield or not self._state.cursor_visible:
@@ -266,8 +271,6 @@ class OverlayCoordinator(QObject):
         self.presets: dict[str, Any] = {}
 
         mons = wb.get_monitors()
-        self.monitors = mons
-        self.virtual_bounds = self._calc_virtual_bounds(mons)
         focused = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
         ix = float(int(focused["x"]) + int(focused["logical_w"]) // 2) if focused else 960.0
         iy = float(int(focused["y"]) + int(focused["logical_h"]) // 2) if focused else 540.0
@@ -278,13 +281,11 @@ class OverlayCoordinator(QObject):
         self.render_y: float = iy
         self.vel_x: float = 0.0
         self.vel_y: float = 0.0
-        self.click_scale: float = 1.0
         self.in_flight: bool = False
 
         self.ripple_life: float = 0.0
         self.ripple_color: str = "#38bdf8"
 
-        self.cursor_label: str = "Type here..."
         self.status: str = "idle"
         self.last_error: str = ""
         self.capture_hidden: bool = False
@@ -307,14 +308,9 @@ class OverlayCoordinator(QObject):
         self._init_tray()
         self.control_win = ControlWindow(self)
 
-        self.label_reset_timer = QTimer(self)
-        self.label_reset_timer.setSingleShot(True)
-        self.label_reset_timer.timeout.connect(self._reset_idle_label)
-
         self.tick_timer = QTimer(self)
         self.tick_timer.setInterval(16)
         self.tick_timer.timeout.connect(self._tick)
-        self.tick_timer.start()
 
         self._sync_cursor()
 
@@ -323,27 +319,10 @@ class OverlayCoordinator(QObject):
         return str(self.config.get("cursor_accent") or "#38bdf8")
 
     @property
-    def show_trail(self) -> bool:
-        return bool(self.config.get("show_trail", True))
-
-    @property
-    def is_busy(self) -> bool:
-        return self.status in ("running", "paused")
-
-    @property
     def cursor_visible(self) -> bool:
         return (not self.cursor_dismissed) and (
             bool(self.config.get("always_show_cursor", True)) or self.status != "idle"
         )
-
-    def _calc_virtual_bounds(self, mons: list[dict[str, Any]]) -> tuple[int, int, int, int]:
-        if not mons:
-            return 0, 0, 1920, 1080
-        x1 = min(int(m["x"]) for m in mons)
-        y1 = min(int(m["y"]) for m in mons)
-        x2 = max(int(m["x"]) + int(m["logical_w"]) for m in mons)
-        y2 = max(int(m["y"]) + int(m["logical_h"]) for m in mons)
-        return x1, y1, max(1, x2 - x1), max(1, y2 - y1)
 
     def open_control_center(self) -> None:
         self.control_win.load_from_config()
@@ -382,9 +361,9 @@ class OverlayCoordinator(QObject):
         )
         self.tray.show()
 
-    def _reset_idle_label(self) -> None:
-        if self.status == "idle":
-            self.cursor_label = "Type here..."
+    def _ensure_ticking(self) -> None:
+        if not self.tick_timer.isActive():
+            self.tick_timer.start()
 
     def dismiss_cursor(self) -> None:
         self.cursor_dismissed = True
@@ -404,6 +383,7 @@ class OverlayCoordinator(QObject):
         self.vel_x = 0.0
         self.vel_y = 0.0
         self._sync_cursor()
+        self._ensure_ticking()
 
     def _sync_cursor(self) -> None:
         self.cursor_indicator.sync()
@@ -419,10 +399,13 @@ class OverlayCoordinator(QObject):
                 self.snap_cursor(float(ev["cursor"]["x"]), float(ev["cursor"]["y"]))
             self.tray.setIcon(_make_tray_icon(self.accent_color))
             self._sync_cursor()
+            self._ensure_ticking()
         elif t == "config_updated":
             if ev.get("config"):
+                old_accent = self.accent_color
                 self.config = dict(ev["config"])
-                self.tray.setIcon(_make_tray_icon(self.accent_color))
+                if self.accent_color != old_accent:
+                    self.tray.setIcon(_make_tray_icon(self.accent_color))
                 self._sync_cursor()
                 self.control_win.refresh_mcp_status()
         elif t == "models_status":
@@ -433,18 +416,14 @@ class OverlayCoordinator(QObject):
         elif t == "cursor_move":
             self.target_x = float(ev.get("x", self.target_x))
             self.target_y = float(ev.get("y", self.target_y))
-            if ev.get("label"):
-                self.cursor_label = str(ev["label"])
+            self._ensure_ticking()
         elif t == "cursor_action":
             act = ev.get("action")
             btn = ev.get("button")
             self.ripple_color = "#f59e0b" if btn == "right" else ("#a78bfa" if act == "scroll" else self.accent_color)
             self.ripple_life = 1.0
-            self.click_scale = 0.78
             self._sync_cursor()
-        elif t == "cursor_status":
-            if ev.get("label"):
-                self.cursor_label = str(ev["label"])
+            self._ensure_ticking()
         elif t == "capture_hide":
             self.capture_hidden = bool(ev.get("hidden"))
             self._sync_cursor()
@@ -455,13 +434,8 @@ class OverlayCoordinator(QObject):
             self.status = str(ev.get("status") or "idle")
             if self.status != "idle":
                 self.cursor_dismissed = False
-            if ev.get("label"):
-                self.cursor_label = str(ev["label"])
             if self.status == "idle":
                 self.input_shield = False
-                self.label_reset_timer.start(3500)
-            else:
-                self.label_reset_timer.stop()
             self._sync_cursor()
         elif t == "error":
             self.last_error = str(ev.get("text") or "")
@@ -514,16 +488,14 @@ class OverlayCoordinator(QObject):
             self.in_flight = False
             dirty = True
 
-        if abs(self.click_scale - 1.0) > 0.005:
-            self.click_scale = 1.0 + (self.click_scale - 1.0) * 0.72
-            dirty = True
-
         if self.ripple_life > 0.0:
             self.ripple_life = max(0.0, self.ripple_life - 0.08)
             dirty = True
 
         if dirty:
             self._sync_cursor()
+        if not dirty and not self.in_flight and self.ripple_life == 0.0:
+            self.tick_timer.stop()
 
     def quit_app(self) -> None:
         self.tick_timer.stop()

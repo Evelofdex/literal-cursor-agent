@@ -55,9 +55,9 @@ class ControlWindow(QWidget):
         self._current_provider = "9router"
         self._selected_accent = "#38bdf8"
         self._restore_val = True
-        self._trail_val = True
         self._show_key = False
         self._mode = "api"
+        self._last_mcp_state: tuple[Any, ...] | None = None
 
         self.setWindowTitle("Kursor AI Agent — Control Center")
         self.setMinimumSize(520, 560)
@@ -283,12 +283,6 @@ class ControlWindow(QWidget):
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_restore.clicked.connect(self._toggle_restore)
         pref_lay.addWidget(self.btn_restore)
-
-        self.btn_trail = QPushButton("Trail: ON", pref_card)
-        self.btn_trail.setFixedHeight(28)
-        self.btn_trail.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_trail.clicked.connect(self._toggle_trail)
-        pref_lay.addWidget(self.btn_trail)
         root.addWidget(pref_card)
 
         # Footer buttons
@@ -351,10 +345,6 @@ class ControlWindow(QWidget):
         self._restore_val = not self._restore_val
         self.btn_restore.setText(f"Restore Mouse: {'ON' if self._restore_val else 'OFF'}")
 
-    def _toggle_trail(self) -> None:
-        self._trail_val = not self._trail_val
-        self.btn_trail.setText(f"Trail: {'ON' if self._trail_val else 'OFF'}")
-
     def _check_models(self) -> None:
         self.lbl_models_info.setText("Checking models...")
         self.lbl_models_info.setStyleSheet("color: #94a3b8; font-size: 11px;")
@@ -405,11 +395,31 @@ class ControlWindow(QWidget):
         self.btn_copy_prompt.setText("Copied!")
         QTimer.singleShot(1400, lambda: self.btn_copy_prompt.setText("Copy Agent Prompt"))
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if hasattr(self, "_mcp_timer") and not self._mcp_timer.isActive():
+            self._mcp_timer.start()
+        self.refresh_mcp_status()
+
+    def hideEvent(self, event) -> None:
+        if hasattr(self, "_mcp_timer") and self._mcp_timer.isActive():
+            self._mcp_timer.stop()
+        super().hideEvent(event)
+
     def refresh_mcp_status(self) -> None:
         st = agent_config.read_mcp_status()
         clients = list(st.get("clients") or [])
         count = int(st.get("count") or len(clients))
-        if st.get("connected") and count > 0:
+        connected = bool(st.get("connected") and count > 0)
+        client_sig = tuple(
+            (c.get("client") or "MCP Client", c.get("pid"), c.get("last_tool") or "")
+            for c in clients
+        )
+        state_key = (connected, count, client_sig, self._mode, self._current_provider)
+        if state_key == self._last_mcp_state:
+            return
+        self._last_mcp_state = state_key
+        if connected:
             lines = [f"● {count} MCP Agent{'s' if count != 1 else ''} Connected:"]
             for c in clients:
                 cname = c.get("client") or "MCP Client"
@@ -459,9 +469,7 @@ class ControlWindow(QWidget):
         self.inp_model.setText(str(cfg.get("model") or ""))
         self._selected_accent = str(cfg.get("cursor_accent") or "#38bdf8")
         self._restore_val = bool(cfg.get("restore_cursor", True))
-        self._trail_val = bool(cfg.get("show_trail", True))
         self.btn_restore.setText(f"Restore Mouse: {'ON' if self._restore_val else 'OFF'}")
-        self.btn_trail.setText(f"Trail: {'ON' if self._trail_val else 'OFF'}")
         self._set_mode(str(cfg.get("control_mode") or "api"))
 
     def save_to_config(self) -> None:
@@ -477,7 +485,6 @@ class ControlWindow(QWidget):
                     "model": self.inp_model.text().strip(),
                     "cursor_accent": self._selected_accent,
                     "restore_cursor": self._restore_val,
-                    "show_trail": self._trail_val,
                 },
             }
         )

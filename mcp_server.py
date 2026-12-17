@@ -233,10 +233,10 @@ def _capture_screenshot(args: dict[str, Any]) -> dict[str, Any]:
     max_w = int(args.get("max_width") or 1440)
     if max_w > 0 and img.width > max_w:
         nh = max(1, round(img.height * (max_w / img.width)))
-        img = img.resize((max_w, nh), Image.Resampling.LANCZOS)
+        img = img.resize((max_w, nh), Image.Resampling.BILINEAR)
 
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf, format="PNG", compress_level=1)
     png_bytes = buf.getvalue()
 
     Path(save_path).parent.mkdir(parents=True, exist_ok=True)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import io
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import time
@@ -13,6 +15,11 @@ from typing import Any
 from PIL import Image
 
 
+@lru_cache(maxsize=32)
+def _which(bin_name: str) -> str | None:
+    return shutil.which(bin_name)
+
+
 def _is_socket(p: Path) -> bool:
     try:
         return stat.S_ISSOCK(p.stat().st_mode)
@@ -20,8 +27,16 @@ def _is_socket(p: Path) -> bool:
         return False
 
 
+_ENV_INITIALIZED = False
+_CORE_ENV_VARS = ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE")
+
+
 def _ensure_wayland_env() -> None:
     """Auto-discover live Wayland/Hyprland/X11/DBus/ydotool env vars when stripped by an MCP runner."""
+    global _ENV_INITIALIZED
+    if _ENV_INITIALIZED and all(os.environ.get(k) for k in _CORE_ENV_VARS):
+        return
+
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     if not os.environ.get("XDG_RUNTIME_DIR") and Path(runtime_dir).is_dir():
         os.environ["XDG_RUNTIME_DIR"] = runtime_dir
@@ -69,6 +84,8 @@ def _ensure_wayland_env() -> None:
             if _is_socket(cand):
                 os.environ["YDOTOOL_SOCKET"] = str(cand)
                 break
+
+    _ENV_INITIALIZED = True
 
 
 _ensure_wayland_env()
@@ -190,20 +207,67 @@ def _run_cmd(cmd: list[str], *, input_text: str | None = None, timeout: float = 
     )
 
 
-def _hyprctl_json(subcmd: str) -> Any:
-    if not shutil.which("hyprctl"):
+def _lua_str(s: str) -> str:
+    escaped = str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
+    return f'"{escaped}"'
+
+
+def _hypr_socket_request(cmd: str) -> str | None:
+    """Send a command directly to Hyprland's UNIX socket, falling back to hyprctl."""
+    _ensure_wayland_env()
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig:
+        rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        for sock_path in (Path(rt) / "hypr" / sig / ".socket.sock", Path("/tmp/hypr") / sig / ".socket.sock"):
+            if not _is_socket(sock_path):
+                continue
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(2.0)
+                    sock.sendall(cmd.encode("utf-8"))
+                    chunks: list[bytes] = []
+                    while True:
+                        chunk = sock.recv(65536)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    return b"".join(chunks).decode("utf-8", errors="replace")
+            except OSError:
+                continue
+
+    if not _which("hyprctl"):
         return None
-    res = _run_cmd(["hyprctl", subcmd, "-j"], timeout=3.0)
-    if res.returncode != 0 or not res.stdout.strip():
+    if cmd.startswith("j/"):
+        res = _run_cmd(["hyprctl", cmd[2:], "-j"], timeout=3.0)
+    elif cmd.startswith("eval "):
+        res = _run_cmd(["hyprctl", "eval", cmd[5:]], timeout=3.0)
+    else:
+        res = _run_cmd(["hyprctl", *cmd.split()], timeout=3.0)
+    if res.returncode != 0:
+        return None
+    return res.stdout
+
+
+def _hypr_eval(lua_expr: str) -> bool:
+    res = _hypr_socket_request(f"eval {lua_expr}")
+    if res is None:
+        return False
+    low = res.strip().lower()
+    return not low.startswith(("err", "invalid", "unknown", "lua"))
+
+
+def _hyprctl_json(subcmd: str) -> Any:
+    raw = _hypr_socket_request(f"j/{subcmd}")
+    if not raw or not raw.strip():
         return None
     try:
-        return json.loads(res.stdout)
+        return json.loads(raw)
     except json.JSONDecodeError:
         return None
 
 
 def find_tesseract() -> str | None:
-    return shutil.which("tesseract")
+    return _which("tesseract")
 
 
 def enable_dpi_awareness() -> None:
@@ -284,7 +348,7 @@ def get_cursor_pos() -> tuple[int, int]:
     data = _hyprctl_json("cursorpos")
     if isinstance(data, dict) and "x" in data and "y" in data:
         return int(data["x"]), int(data["y"])
-    if shutil.which("hyprctl"):
+    if _which("hyprctl"):
         res = _run_cmd(["hyprctl", "cursorpos"], timeout=2.0)
         if res.returncode == 0 and "," in res.stdout:
             parts = res.stdout.strip().split(",")
@@ -296,19 +360,14 @@ def get_cursor_pos() -> tuple[int, int]:
 
 
 def _ensure_ydotool() -> None:
-    if not shutil.which("ydotool"):
+    if not _which("ydotool"):
         raise RuntimeError("ydotool is not installed")
 
 
 def move_pointer(gx: int, gy: int) -> None:
     x, y = int(gx), int(gy)
-    if shutil.which("hyprctl"):
-        res = _run_cmd(
-            ["hyprctl", "eval", f"hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))"],
-            timeout=2.0,
-        )
-        if res.returncode == 0:
-            return
+    if _hypr_eval(f"hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))"):
+        return
     _ensure_ydotool()
     res = _run_cmd(["ydotool", "mousemove", "--absolute", str(x), str(y)], timeout=3.0)
     if res.returncode != 0:
@@ -435,7 +494,7 @@ def send_unicode_text(text: str, delay_ms: int = 4) -> None:
     if not text:
         return
     # ydotool type handles ASCII cleanly; for non-ASCII, paste via wl-copy + Ctrl+V
-    if text.isascii() and shutil.which("ydotool"):
+    if text.isascii() and _which("ydotool"):
         res = _run_cmd(
             ["ydotool", "type", "--key-delay", str(max(0, int(delay_ms))), "--file", "-"],
             input_text=text,
@@ -452,7 +511,7 @@ def send_unicode_text(text: str, delay_ms: int = 4) -> None:
 
 
 def clipboard_get() -> tuple[bool, str, str]:
-    if shutil.which("wl-paste"):
+    if _which("wl-paste"):
         res = _run_cmd(["wl-paste", "--no-newline"], timeout=3.0)
         if res.returncode == 0:
             return True, res.stdout, ""
@@ -460,7 +519,7 @@ def clipboard_get() -> tuple[bool, str, str]:
         if "nothing is copied" in (res.stderr or "").lower():
             return True, "", ""
         return False, "", res.stderr.strip() or "wl-paste failed"
-    if shutil.which("xclip"):
+    if _which("xclip"):
         res = _run_cmd(["xclip", "-o", "-selection", "clipboard"], timeout=3.0)
         return (res.returncode == 0, res.stdout, res.stderr.strip())
     return False, "", "Neither wl-paste nor xclip is installed"
@@ -468,7 +527,7 @@ def clipboard_get() -> tuple[bool, str, str]:
 
 def clipboard_set(text: str) -> tuple[bool, str]:
     _ensure_wayland_env()
-    if shutil.which("wl-copy"):
+    if _which("wl-copy"):
         # wl-copy forks a background process keeping stdout/stderr open unless redirected to DEVNULL.
         proc = subprocess.Popen(
             ["wl-copy"],
@@ -482,7 +541,7 @@ def clipboard_set(text: str) -> tuple[bool, str]:
         proc.stdin.close()
         time.sleep(0.05)
         return True, ""
-    if shutil.which("xclip"):
+    if _which("xclip"):
         res = _run_cmd(["xclip", "-i", "-selection", "clipboard"], input_text=str(text), timeout=3.0)
         if res.returncode == 0:
             return True, ""
@@ -558,48 +617,48 @@ def _resolve_hypr_selector(target: str) -> str | None:
 
 def focus_window(target: str) -> bool:
     sel = _resolve_hypr_selector(target)
-    if not sel or not shutil.which("hyprctl"):
+    if not sel:
         return False
-    res = _run_cmd(["hyprctl", "eval", f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))'], timeout=3.0)
-    return res.returncode == 0
+    return _hypr_eval(f"hl.dispatch(hl.dsp.focus({{ window = {_lua_str(sel)} }}))")
 
 
 def close_window(target: str) -> bool:
     sel = _resolve_hypr_selector(target)
-    if not sel or not shutil.which("hyprctl"):
+    if not sel:
         return False
-    res = _run_cmd(["hyprctl", "eval", f'hl.dispatch(hl.dsp.window.close({{ window = "{sel}" }}))'], timeout=3.0)
-    return res.returncode == 0
+    return _hypr_eval(f"hl.dispatch(hl.dsp.window.close({{ window = {_lua_str(sel)} }}))")
 
 
 def show_window_state(target: str, mode: str) -> bool:
-    if not shutil.which("hyprctl"):
-        return False
     sel = _resolve_hypr_selector(target)
     if sel:
-        _run_cmd(["hyprctl", "eval", f'hl.dispatch(hl.dsp.focus({{ window = "{sel}" }}))'], timeout=3.0)
+        _hypr_eval(f"hl.dispatch(hl.dsp.focus({{ window = {_lua_str(sel)} }}))")
     if mode == "maximize":
-        res = _run_cmd(["hyprctl", "eval", 'hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximize" }))'], timeout=3.0)
-        return res.returncode == 0
+        return _hypr_eval('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximize" }))')
     if mode == "minimize":
-        res = _run_cmd(["hyprctl", "eval", 'hl.dispatch(hl.dsp.workspace.move({ workspace = "special:minimized", silent = true }))'], timeout=3.0)
-        return res.returncode == 0
-    res = _run_cmd(["hyprctl", "eval", 'hl.dispatch(hl.dsp.window.fullscreen({ mode = "restore" }))'], timeout=3.0)
-    return res.returncode == 0
+        return _hypr_eval('hl.dispatch(hl.dsp.workspace.move({ workspace = "special:minimized", silent = true }))')
+    return _hypr_eval('hl.dispatch(hl.dsp.window.fullscreen({ mode = "restore" }))')
 
 
 def capture_region_mss(x: int, y: int, w: int, h: int) -> Image.Image:
     _ensure_wayland_env()
     width = max(1, int(w))
     height = max(1, int(h))
-    if shutil.which("grim"):
+    if _which("grim"):
         geom = f"{int(x)},{int(y)} {width}x{height}"
         proc = subprocess.run(
-            ["grim", "-g", geom, "-t", "png", "-"],
+            ["grim", "-g", geom, "-t", "ppm", "-"],
             capture_output=True,
             timeout=5.0,
             check=False,
         )
+        if proc.returncode != 0 or not proc.stdout:
+            proc = subprocess.run(
+                ["grim", "-g", geom, "-t", "png", "-"],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
         if proc.returncode == 0 and proc.stdout:
             return Image.open(io.BytesIO(proc.stdout)).convert("RGB")
         grim_err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
@@ -626,8 +685,6 @@ _OVERLAY_ADDR_CACHE: dict[str, str] = {}
 
 def configure_overlay_window(title: str, x: int, y: int, w: int, h: int) -> None:
     """Float, pin, and position a transparent overlay window fullscreen on Hyprland."""
-    if not shutil.which("hyprctl"):
-        return
     raw = _hyprctl_json("clients")
     if not isinstance(raw, list):
         return
@@ -647,24 +704,22 @@ def configure_overlay_window(title: str, x: int, y: int, w: int, h: int) -> None
         return
     addr = str(hit["address"])
     _OVERLAY_ADDR_CACHE[title] = addr
-    sel = f"address:{addr}"
+    qsel = _lua_str(f"address:{addr}")
     lua_cmds: list[str] = []
     if not bool(hit.get("floating", False)):
-        lua_cmds.append(f'hl.dispatch(hl.dsp.window.float({{ window = "{sel}", state = true }}))')
+        lua_cmds.append(f"hl.dispatch(hl.dsp.window.float({{ window = {qsel}, state = true }}))")
     if not bool(hit.get("pinned", False)):
-        lua_cmds.append(f'hl.dispatch(hl.dsp.window.pin({{ window = "{sel}" }}))')
-    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = "{sel}", prop = "border_size", value = 0 }}))')
-    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = "{sel}", prop = "no_shadow", value = 1 }}))')
-    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = "{sel}", prop = "no_blur", value = 1 }}))')
-    lua_cmds.append(f'hl.dispatch(hl.dsp.window.resize({{ x = {max(1, int(w))}, y = {max(1, int(h))}, window = "{sel}" }}))')
-    lua_cmds.append(f'hl.dispatch(hl.dsp.window.move({{ x = {int(x)}, y = {int(y)}, absolute = true, window = "{sel}" }}))')
-    _run_cmd(["hyprctl", "eval", "; ".join(lua_cmds)], timeout=3.0)
+        lua_cmds.append(f"hl.dispatch(hl.dsp.window.pin({{ window = {qsel} }}))")
+    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = {qsel}, prop = "border_size", value = 0 }}))')
+    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = {qsel}, prop = "no_shadow", value = 1 }}))')
+    lua_cmds.append(f'hl.dispatch(hl.dsp.window.set_prop({{ window = {qsel}, prop = "no_blur", value = 1 }}))')
+    lua_cmds.append(f"hl.dispatch(hl.dsp.window.resize({{ x = {max(1, int(w))}, y = {max(1, int(h))}, window = {qsel} }}))")
+    lua_cmds.append(f"hl.dispatch(hl.dsp.window.move({{ x = {int(x)}, y = {int(y)}, absolute = true, window = {qsel} }}))")
+    _hypr_eval("; ".join(lua_cmds))
 
 
 def move_overlay_window(title: str, x: int, y: int) -> None:
     """Move a floating Hyprland overlay window to global coordinates (x, y)."""
-    if not shutil.which("hyprctl"):
-        return
     addr = _OVERLAY_ADDR_CACHE.get(title)
     if not addr:
         raw = _hyprctl_json("clients")
@@ -686,7 +741,5 @@ def move_overlay_window(title: str, x: int, y: int) -> None:
             return
         addr = str(hit["address"])
         _OVERLAY_ADDR_CACHE[title] = addr
-    _run_cmd(
-        ["hyprctl", "eval", f'hl.dispatch(hl.dsp.window.move({{ x = {int(x)}, y = {int(y)}, absolute = true, window = "address:{addr}" }}))'],
-        timeout=1.5,
-    )
+    qsel = _lua_str(f"address:{addr}")
+    _hypr_eval(f"hl.dispatch(hl.dsp.window.move({{ x = {int(x)}, y = {int(y)}, absolute = true, window = {qsel} }}))")

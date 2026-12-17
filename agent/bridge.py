@@ -131,7 +131,7 @@ class AgentBridge:
             return {"ok": True, "x": x, "y": y}
 
         if cmd == "mouse_click":
-            cfg = load_config()
+            cfg = self.get_config()
             x = int(msg["x"])
             y = int(msg["y"])
             btn = str(msg.get("button") or "left")
@@ -142,7 +142,7 @@ class AgentBridge:
             return {"ok": True, **res}
 
         if cmd == "mouse_drag":
-            cfg = load_config()
+            cfg = self.get_config()
             x1 = int(msg["x1"])
             y1 = int(msg["y1"])
             x2 = int(msg["x2"])
@@ -154,7 +154,7 @@ class AgentBridge:
             return {"ok": True, **res}
 
         if cmd == "mouse_scroll":
-            cfg = load_config()
+            cfg = self.get_config()
             x = int(msg["x"])
             y = int(msg["y"])
             dy = int(msg.get("dy", 0))
@@ -188,11 +188,11 @@ class AgentBridge:
             max_w = int(msg.get("max_width") or 1440)
             if max_w > 0 and img.width > max_w:
                 nh = max(1, round(img.height * (max_w / img.width)))
-                img = img.resize((max_w, nh), Image.Resampling.LANCZOS)
+                img = img.resize((max_w, nh), Image.Resampling.BILINEAR)
 
             save_path = str(msg.get("save_path") or "/tmp/cursor-ai-mcp-shot.png")
             Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-            img.save(save_path, format="PNG")
+            img.save(save_path, format="PNG", compress_level=1)
 
             return {
                 "ok": True,
@@ -320,6 +320,33 @@ class AgentBridge:
         PORT_FILE.parent.mkdir(parents=True, exist_ok=True)
         PORT_FILE.write_text(str(self._port), encoding="utf-8")
 
+        def _handle_client(conn: socket.socket) -> None:
+            with conn:
+                try:
+                    buf = bytearray()
+                    while True:
+                        chunk = conn.recv(65536)
+                        if not chunk:
+                            break
+                        buf.extend(chunk)
+                        if b"\n" in chunk:
+                            break
+                    data = bytes(buf).decode("utf-8", errors="replace")
+                    replies = []
+                    for line in data.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        obj = json.loads(line)
+                        replies.append(self.handle_command(obj))
+                    resp = json.dumps(replies[-1] if replies else {"ok": True}, ensure_ascii=False)
+                    conn.sendall((resp + "\n").encode("utf-8"))
+                except Exception as e:
+                    try:
+                        conn.sendall((json.dumps({"ok": False, "error": str(e)}) + "\n").encode("utf-8"))
+                    except Exception:
+                        pass
+
         def _accept_loop() -> None:
             while self._running:
                 try:
@@ -328,23 +355,7 @@ class AgentBridge:
                     continue
                 except OSError:
                     break
-                with conn:
-                    try:
-                        data = conn.recv(65536).decode("utf-8", errors="replace")
-                        replies = []
-                        for line in data.splitlines():
-                            line = line.strip()
-                            if not line:
-                                continue
-                            obj = json.loads(line)
-                            replies.append(self.handle_command(obj))
-                        resp = json.dumps(replies[-1] if replies else {"ok": True}, ensure_ascii=False)
-                        conn.sendall((resp + "\n").encode("utf-8"))
-                    except Exception as e:
-                        try:
-                            conn.sendall((json.dumps({"ok": False, "error": str(e)}) + "\n").encode("utf-8"))
-                        except Exception:
-                            pass
+                threading.Thread(target=_handle_client, args=(conn,), daemon=True).start()
 
         threading.Thread(target=_accept_loop, daemon=True).start()
 
