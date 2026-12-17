@@ -442,7 +442,7 @@ class ControlWindow(QWidget):
 
     def _step_ui_scale(self, delta: float) -> None:
         self._ui_scale = max(0.80, min(1.50, round(self._ui_scale + delta, 2)))
-        self._apply_styles(resize_win=True)
+        self._apply_styles()
 
     def _select_provider(self, prov: str) -> None:
         self._draft_keys[self._current_provider] = self.inp_api_key.text()
@@ -601,7 +601,7 @@ class ControlWindow(QWidget):
         if isinstance(app, QApplication):
             apply_app_palette(app, self._theme, self._selected_accent)
         self._set_mode(str(cfg.get("control_mode") or "api"))
-        self._apply_styles(resize_win=True)
+        self._apply_styles()
 
     def save_to_config(self) -> None:
         self._coord.bridge.handle_command(
@@ -627,7 +627,7 @@ class ControlWindow(QWidget):
         self._apply_styles()
         self.refresh_mcp_status()
 
-    def _apply_styles(self, resize_win: bool = False) -> None:
+    def _apply_styles(self) -> None:
         t = THEME_PALETTES.get(self._theme, THEME_PALETTES["blue"])
         accent = self._selected_accent
         fs_base = max(10, round(12 * self._font_scale))
@@ -708,13 +708,3 @@ class ControlWindow(QWidget):
             sb.setFixedSize(sw_sz, sw_sz)
             border = f"2px solid {t['text']}" if self._selected_accent == col_hex else f"1px solid {t['input_border']}"
             sb.setStyleSheet(f"background: {col_hex}; border: {border}; border-radius: {sw_sz // 2}px; padding: 0;")
-
-        if resize_win:
-            scr = self.screen() or QApplication.primaryScreen()
-            avail = scr.availableGeometry() if scr else None
-            tw = round(560 * us)
-            th = round(680 * us)
-            if avail is not None:
-                tw = min(tw, max(440, avail.width() - 40))
-                th = min(th, max(460, avail.height() - 40))
-            self.resize(tw, th)
