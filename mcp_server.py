@@ -161,6 +161,29 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "find_text",
+        "description": "Run OCR on a monitor or region and return matching text elements with global (x, y) centers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": "", "description": "Optional text to search for (empty = list all detected text)."},
+                "monitor": {"type": "integer", "description": "Optional monitor index."},
+                "region": {
+                    "type": "object",
+                    "description": "Optional {x, y, w, h} in logical screen coordinates.",
+                    "properties": {
+                        "x": {"type": "integer"},
+                        "y": {"type": "integer"},
+                        "w": {"type": "integer"},
+                        "h": {"type": "integer"},
+                    },
+                    "required": ["x", "y", "w", "h"],
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -324,6 +347,39 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return _text_result({"ok": ok, "text": text, "error": err})
         ok, err = wb.clipboard_set(str(args.get("text", "")))
         return _text_result({"ok": ok, "error": err})
+    if name == "find_text":
+        from agent import perception
+
+        mons = wb.get_monitors()
+        reg = args.get("region")
+        if isinstance(reg, dict):
+            rx, ry, rw, rh = int(reg["x"]), int(reg["y"]), max(1, int(reg["w"])), max(1, int(reg["h"]))
+        else:
+            mon_idx = args.get("monitor")
+            if mon_idx is not None and 0 <= int(mon_idx) < len(mons):
+                m = mons[int(mon_idx)]
+            else:
+                m = next((x for x in mons if x.get("focused")), mons[0])
+            rx, ry, rw, rh = int(m["x"]), int(m["y"]), int(m["logical_w"]), int(m["logical_h"])
+        img = wb.capture_region_mss(rx, ry, rw, rh)
+        els = perception._collect_ocr_elements(img)
+        query = str(args.get("query") or "").strip()
+        hits = perception.match_elements(els, query)[:15] if query else els[:40]
+        matches = [
+            {
+                "text": el.label,
+                "x": rx + round(el.cx * rw / 1000.0),
+                "y": ry + round(el.cy * rh / 1000.0),
+                "box": [
+                    rx + round(el.x1 * rw / 1000.0),
+                    ry + round(el.y1 * rh / 1000.0),
+                    rx + round(el.x2 * rw / 1000.0),
+                    ry + round(el.y2 * rh / 1000.0),
+                ],
+            }
+            for el in hits
+        ]
+        return _text_result({"ok": True, "region": {"x": rx, "y": ry, "w": rw, "h": rh}, "count": len(matches), "matches": matches})
     raise ValueError(f"Unknown tool: {name}")
 
 
