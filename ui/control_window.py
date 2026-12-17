@@ -420,12 +420,25 @@ class ControlWindow(QWidget):
         self._section_lbls.append(lb)
         return lb
 
-    def _set_mode(self, mode: str) -> None:
+    def _persist_ui_prefs(self) -> None:
+        prefs = {
+            "control_mode": self._mode,
+            "ui_theme": self._theme,
+            "ui_font_scale": self._font_scale,
+            "ui_scale": self._ui_scale,
+            "cursor_accent": self._selected_accent,
+            "restore_cursor": self._restore_val,
+        }
+        self._coord.bridge.handle_command({"cmd": "save_config", "config": prefs})
+
+    def _set_mode(self, mode: str, persist: bool = True) -> None:
         self._mode = "mcp" if mode == "mcp" else "api"
         self.stack.setCurrentIndex(1 if self._mode == "mcp" else 0)
         self._last_mcp_render_key = None
         self._apply_styles()
         self.refresh_mcp_status()
+        if persist:
+            self._persist_ui_prefs()
 
     def _select_theme(self, theme: str) -> None:
         self._theme = theme if theme in THEME_PALETTES else "blue"
@@ -435,14 +448,17 @@ class ControlWindow(QWidget):
         self._last_mcp_render_key = None
         self._apply_styles()
         self.refresh_mcp_status()
+        self._persist_ui_prefs()
 
     def _step_font_scale(self, delta: float) -> None:
         self._font_scale = max(0.85, min(1.60, round(self._font_scale + delta, 2)))
         self._apply_styles()
+        self._persist_ui_prefs()
 
     def _step_ui_scale(self, delta: float) -> None:
         self._ui_scale = max(0.80, min(1.50, round(self._ui_scale + delta, 2)))
         self._apply_styles()
+        self._persist_ui_prefs()
 
     def _select_provider(self, prov: str) -> None:
         self._draft_keys[self._current_provider] = self.inp_api_key.text()
@@ -470,10 +486,12 @@ class ControlWindow(QWidget):
     def _pick_accent(self, col_hex: str) -> None:
         self._selected_accent = col_hex
         self._apply_styles()
+        self._persist_ui_prefs()
 
     def _toggle_restore(self) -> None:
         self._restore_val = not self._restore_val
         self.btn_restore.setText(f"Restore Mouse: {'ON' if self._restore_val else 'OFF'}")
+        self._persist_ui_prefs()
 
     def _check_models(self) -> None:
         self._models_state = "idle"
@@ -600,7 +618,7 @@ class ControlWindow(QWidget):
         app = QApplication.instance()
         if isinstance(app, QApplication):
             apply_app_palette(app, self._theme, self._selected_accent)
-        self._set_mode(str(cfg.get("control_mode") or "api"))
+        self._set_mode(str(cfg.get("control_mode") or "api"), persist=False)
         self._apply_styles()
 
     def save_to_config(self) -> None:

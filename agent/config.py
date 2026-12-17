@@ -13,6 +13,16 @@ def get_config_dir() -> Path:
 
 CONFIG_DIR = get_config_dir()
 CONFIG_PATH = CONFIG_DIR / "config.json"
+PREFERENCE_PATH = CONFIG_DIR / "preference-settings.json"
+
+PREFERENCE_KEYS = (
+    "control_mode",
+    "ui_theme",
+    "ui_font_scale",
+    "ui_scale",
+    "cursor_accent",
+    "restore_cursor",
+)
 
 PROVIDER_PRESETS: dict[str, dict[str, str]] = {
     "9router": {
@@ -65,24 +75,49 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
 def load_config() -> dict[str, Any]:
     cfg = dict(DEFAULT_CONFIG)
-    if CONFIG_PATH.exists():
+    for path in (CONFIG_PATH, PREFERENCE_PATH):
+        if path.exists():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        if k in DEFAULT_CONFIG or k == "system_prompt_extra":
+                            cfg[k] = v
+            except Exception:
+                pass
+    return cfg
+
+
+def save_preferences(updates: dict[str, Any]) -> dict[str, Any]:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    prefs: dict[str, Any] = {}
+    if PREFERENCE_PATH.exists():
         try:
-            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            raw = json.loads(PREFERENCE_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
-                for k, v in raw.items():
-                    if k in DEFAULT_CONFIG or k == "system_prompt_extra":
-                        cfg[k] = v
+                prefs.update(raw)
         except Exception:
             pass
-    return cfg
+    for k in PREFERENCE_KEYS:
+        if k in updates and updates[k] is not None:
+            prefs[k] = updates[k]
+    tmp = PREFERENCE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(prefs, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(PREFERENCE_PATH)
+    return prefs
 
 
 def save_config(updates: dict[str, Any]) -> dict[str, Any]:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     cfg = load_config()
+    pref_updates: dict[str, Any] = {}
     for k, v in updates.items():
         if v is not None:
             cfg[k] = v
+            if k in PREFERENCE_KEYS:
+                pref_updates[k] = v
+    if pref_updates:
+        save_preferences(pref_updates)
     tmp = CONFIG_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     try:
