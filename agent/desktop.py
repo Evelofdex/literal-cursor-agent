@@ -474,7 +474,8 @@ class DesktopController:
                     if pre_hover_ms > 0:
                         self._smooth_approach(gx, gy, pre_hover_ms)
                     wb.click_pointer(gx, gy, btn, cnt)
-                    time.sleep(0.05)
+                    if glide_ms > 0:
+                        time.sleep(0.05)
         return {"x": gx, "y": gy, "button": btn, "clicks": cnt}
 
     def drag(

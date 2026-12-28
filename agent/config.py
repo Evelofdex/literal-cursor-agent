@@ -22,6 +22,8 @@ PREFERENCE_KEYS = (
     "ui_scale",
     "cursor_accent",
     "restore_cursor",
+    "batch_delay_ms",
+    "glide_ms",
 )
 
 PROVIDER_PRESETS: dict[str, dict[str, str]] = {
@@ -63,6 +65,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_steps": 45,
     "restore_cursor": True,
     "glide_ms": 110,
+    "batch_delay_ms": 40,
     "always_show_cursor": True,
     "cursor_name": "Type here...",
     "cursor_accent": "#38bdf8",

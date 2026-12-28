@@ -122,6 +122,8 @@ class ControlWindow(QWidget):
         self._theme = "blue"
         self._font_scale = 1.0
         self._ui_scale = 1.0
+        self._batch_delay_ms = 40
+        self._glide_ms = 110
         self._last_mcp_render_key: Any = None
         self._models_state: str = "idle"  # idle | ok | err
 
@@ -326,6 +328,66 @@ class ControlWindow(QWidget):
         self.btn_copy_prompt.clicked.connect(self._copy_mcp_prompt)
         mcp_lay.addWidget(self.btn_copy_prompt)
 
+        batch_row = QHBoxLayout()
+        batch_row.setSpacing(6)
+        batch_row.addWidget(self._section_lbl("Batch Actions Delay:"))
+        self.btn_batch_dec = QPushButton("−", mcp_page)
+        self.btn_batch_dec.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_batch_dec.clicked.connect(lambda: self._step_batch_delay(-10))
+        self.lbl_batch_val = QLabel("40 ms", mcp_page)
+        self.lbl_batch_val.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.btn_batch_inc = QPushButton("+", mcp_page)
+        self.btn_batch_inc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_batch_inc.clicked.connect(lambda: self._step_batch_delay(10))
+        self.btn_batch_zero = QPushButton("0 ms", mcp_page)
+        self.btn_batch_zero.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_batch_zero.clicked.connect(lambda: self._set_batch_delay(0))
+        batch_row.addStretch(1)
+        batch_row.addWidget(self.btn_batch_zero)
+        batch_row.addWidget(self.btn_batch_dec)
+        batch_row.addWidget(self.lbl_batch_val)
+        batch_row.addWidget(self.btn_batch_inc)
+        mcp_lay.addLayout(batch_row)
+
+        self.lbl_batch_hint = QLabel(
+            "Jeda antar langkah saat agen menjalankan batch_actions (default bila agen tidak mengisi delay_ms).\n"
+            "• Makin kecil (0–20 ms): eksekusi jauh lebih cepat, cocok untuk UI responsif. Risiko: klik/ketik bisa kelewat atau urutan tab/form belum siap.\n"
+            "• Makin besar (60–150+ ms): lebih stabil untuk aplikasi berat, animasi, atau emulator (Waydroid/Android). Risiko: total waktu eksekusi lebih lama.",
+            mcp_page,
+        )
+        self.lbl_batch_hint.setWordWrap(True)
+        mcp_lay.addWidget(self.lbl_batch_hint)
+
+        glide_row = QHBoxLayout()
+        glide_row.setSpacing(6)
+        glide_row.addWidget(self._section_lbl("Cursor Glide:"))
+        self.btn_glide_zero = QPushButton("0 ms", mcp_page)
+        self.btn_glide_zero.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_glide_zero.clicked.connect(lambda: self._set_glide_ms(0))
+        self.btn_glide_dec = QPushButton("−", mcp_page)
+        self.btn_glide_dec.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_glide_dec.clicked.connect(lambda: self._step_glide_ms(-10))
+        self.lbl_glide_val = QLabel("110 ms", mcp_page)
+        self.lbl_glide_val.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.btn_glide_inc = QPushButton("+", mcp_page)
+        self.btn_glide_inc.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_glide_inc.clicked.connect(lambda: self._step_glide_ms(10))
+        glide_row.addStretch(1)
+        glide_row.addWidget(self.btn_glide_zero)
+        glide_row.addWidget(self.btn_glide_dec)
+        glide_row.addWidget(self.lbl_glide_val)
+        glide_row.addWidget(self.btn_glide_inc)
+        mcp_lay.addLayout(glide_row)
+
+        self.lbl_glide_hint = QLabel(
+            "Durasi animasi gerak kursor AI sebelum klik/drag/scroll.\n"
+            "• 0 ms (instan): klik jauh lebih cepat (~50–80 ms vs ~250 ms). Risiko: kursor AI langsung lompat tanpa animasi.\n"
+            "• 80–150 ms: gerakan kursor terlihat mulus dan mudah diikuti mata. Risiko: menambah jeda di setiap aksi MCP.",
+            mcp_page,
+        )
+        self.lbl_glide_hint.setWordWrap(True)
+        mcp_lay.addWidget(self.lbl_glide_hint)
+
         self.stack.addWidget(mcp_page)
 
         # ---- Display & Theme Settings Card ----
@@ -433,6 +495,8 @@ class ControlWindow(QWidget):
             "ui_scale": self._ui_scale,
             "cursor_accent": self._selected_accent,
             "restore_cursor": self._restore_val,
+            "batch_delay_ms": self._batch_delay_ms,
+            "glide_ms": self._glide_ms,
         }
         self._coord.bridge.handle_command({"cmd": "save_config", "config": prefs})
 
@@ -462,6 +526,26 @@ class ControlWindow(QWidget):
 
     def _step_ui_scale(self, delta: float) -> None:
         self._ui_scale = max(0.80, min(1.50, round(self._ui_scale + delta, 2)))
+        self._apply_styles()
+        self._persist_ui_prefs()
+
+    def _step_batch_delay(self, delta: int) -> None:
+        self._batch_delay_ms = max(0, min(1000, int(self._batch_delay_ms) + delta))
+        self._apply_styles()
+        self._persist_ui_prefs()
+
+    def _set_batch_delay(self, value: int) -> None:
+        self._batch_delay_ms = max(0, min(1000, int(value)))
+        self._apply_styles()
+        self._persist_ui_prefs()
+
+    def _step_glide_ms(self, delta: int) -> None:
+        self._glide_ms = max(0, min(500, int(self._glide_ms) + delta))
+        self._apply_styles()
+        self._persist_ui_prefs()
+
+    def _set_glide_ms(self, value: int) -> None:
+        self._glide_ms = max(0, min(500, int(value)))
         self._apply_styles()
         self._persist_ui_prefs()
 
@@ -619,6 +703,8 @@ class ControlWindow(QWidget):
         self._theme = theme if theme in THEME_PALETTES else "blue"
         self._font_scale = max(0.85, min(1.60, float(cfg.get("ui_font_scale") or 1.0)))
         self._ui_scale = max(0.80, min(1.50, float(cfg.get("ui_scale") or 1.0)))
+        self._batch_delay_ms = max(0, min(1000, int(cfg.get("batch_delay_ms", 40))))
+        self._glide_ms = max(0, min(500, int(cfg.get("glide_ms", 110))))
 
         app = QApplication.instance()
         if isinstance(app, QApplication):
@@ -641,6 +727,8 @@ class ControlWindow(QWidget):
                     "ui_theme": self._theme,
                     "ui_font_scale": self._font_scale,
                     "ui_scale": self._ui_scale,
+                    "batch_delay_ms": self._batch_delay_ms,
+                    "glide_ms": self._glide_ms,
                 },
             }
         )
@@ -660,6 +748,8 @@ class ControlWindow(QWidget):
 
         self.lbl_font_val.setText(f"{round(self._font_scale * 100)}%")
         self.lbl_ui_val.setText(f"{round(self._ui_scale * 100)}%")
+        self.lbl_batch_val.setText(f"{self._batch_delay_ms} ms")
+        self.lbl_glide_val.setText(f"{self._glide_ms} ms")
 
         btn_h_sm = max(22, round(26 * us))
         btn_h_md = max(26, round(30 * us))
@@ -678,10 +768,14 @@ class ControlWindow(QWidget):
         self.btn_restore.setFixedHeight(btn_h_sm)
         self.btn_hide.setFixedHeight(btn_h_lg)
         self.btn_save.setFixedHeight(btn_h_lg)
-        for b in (self.btn_font_dec, self.btn_font_inc, self.btn_ui_dec, self.btn_ui_inc):
+        for b in (self.btn_font_dec, self.btn_font_inc, self.btn_ui_dec, self.btn_ui_inc, self.btn_batch_dec, self.btn_batch_inc, self.btn_glide_dec, self.btn_glide_inc):
             b.setFixedSize(btn_h_sm, btn_h_sm)
+        self.btn_batch_zero.setFixedHeight(btn_h_sm)
+        self.btn_glide_zero.setFixedHeight(btn_h_sm)
         self.lbl_font_val.setMinimumWidth(max(40, round(46 * us)))
         self.lbl_ui_val.setMinimumWidth(max(40, round(46 * us)))
+        self.lbl_batch_val.setMinimumWidth(max(52, round(60 * us)))
+        self.lbl_glide_val.setMinimumWidth(max(52, round(60 * us)))
 
         self.setStyleSheet(
             f"QWidget {{ background: {t['window']}; color: {t['text']}; font-size: {fs_base}px; }}"
@@ -704,6 +798,12 @@ class ControlWindow(QWidget):
 
         m_col = t["ok_text"] if self._models_state == "ok" else (t["err_text"] if self._models_state == "err" else t["muted"])
         self.lbl_models_info.setStyleSheet(f"color: {m_col}; font-size: {fs_small}px; background: transparent;")
+        hint_style = (
+            f"background: {t['surface']}; color: {t['muted']}; border: 1px solid {t['border']}; "
+            f"border-radius: 8px; padding: 6px 8px; font-size: {fs_small}px;"
+        )
+        self.lbl_batch_hint.setStyleSheet(hint_style)
+        self.lbl_glide_hint.setStyleSheet(hint_style)
 
         self.lbl_cfg.setStyleSheet(
             f"background: {t['surface']}; color: {t['code']}; border: 1px solid {t['border']}; "

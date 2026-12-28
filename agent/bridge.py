@@ -247,13 +247,21 @@ class AgentBridge:
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", 0))
-        srv.listen(8)
+        srv.listen(32)
         srv.settimeout(0.5)
         self._sock = srv
         self._port = int(srv.getsockname()[1])
 
-        PORT_FILE.parent.mkdir(parents=True, exist_ok=True)
-        PORT_FILE.write_text(str(self._port), encoding="utf-8")
+        def _write_port_file() -> None:
+            try:
+                PORT_FILE.parent.mkdir(parents=True, exist_ok=True)
+                tmp = PORT_FILE.with_suffix(".tmp")
+                tmp.write_text(str(self._port), encoding="utf-8")
+                tmp.replace(PORT_FILE)
+            except OSError:
+                pass
+
+        _write_port_file()
 
         def _handle_client(conn: socket.socket) -> None:
             with conn:
@@ -283,7 +291,16 @@ class AgentBridge:
                         pass
 
         def _accept_loop() -> None:
+            last_check = time.monotonic()
             while self._running:
+                now = time.monotonic()
+                if now - last_check >= 2.0:
+                    last_check = now
+                    try:
+                        if not PORT_FILE.exists() or PORT_FILE.read_text(encoding="utf-8").strip() != str(self._port):
+                            _write_port_file()
+                    except OSError:
+                        _write_port_file()
                 try:
                     conn, _ = srv.accept()
                 except TimeoutError:

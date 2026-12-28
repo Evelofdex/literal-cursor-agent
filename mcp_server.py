@@ -222,7 +222,7 @@ TOOLS: list[dict[str, Any]] = [
                         "required": ["tool"],
                     },
                 },
-                "delay_ms": {"type": "integer", "default": 40, "description": "Pause in ms between steps."},
+                "delay_ms": {"type": "integer", "description": "Pause in ms between steps (defaults to UI setting batch_delay_ms, 40 ms)."},
             },
             "required": ["actions"],
             "additionalProperties": False,
@@ -260,10 +260,10 @@ def _read_bridge_port() -> int | None:
     return None
 
 
-def _invalidate_bridge_port(failed_port: int | None, reason: str) -> None:
+def _invalidate_bridge_port(failed_port: int | None, reason: str, *, remove_file: bool = False) -> None:
     global _CACHED_PORT, _WARNED_FALLBACK
     _CACHED_PORT = None
-    if failed_port is not None and PORT_FILE.exists():
+    if remove_file and failed_port is not None and PORT_FILE.exists():
         try:
             cur = int(PORT_FILE.read_text(encoding="utf-8").strip())
             if cur == failed_port:
@@ -275,7 +275,7 @@ def _invalidate_bridge_port(failed_port: int | None, reason: str) -> None:
         print(f"[cursor-ai-mcp] bridge unavailable ({reason}); falling back to direct backend", file=sys.stderr)
 
 
-def _bridge_call(payload: dict[str, Any], timeout: float = 1.5) -> dict[str, Any] | None:
+def _bridge_call(payload: dict[str, Any], timeout: float = 5.0) -> dict[str, Any] | None:
     """Forward an action to the running AgentBridge TCP server so the AI cursor & restore_cursor apply."""
     global _WARNED_FALLBACK
     port = _read_bridge_port()
@@ -295,12 +295,17 @@ def _bridge_call(payload: dict[str, Any], timeout: float = 1.5) -> dict[str, Any
                     break
             raw = b"".join(chunks).decode("utf-8", errors="replace").strip()
             if not raw:
-                _invalidate_bridge_port(port, "empty response")
+                _invalidate_bridge_port(port, "empty response", remove_file=False)
                 return None
             _WARNED_FALLBACK = False
             return json.loads(raw.splitlines()[0])
+    except ConnectionRefusedError as exc:
+        _invalidate_bridge_port(port, str(exc), remove_file=True)
+        return None
     except Exception as exc:
-        _invalidate_bridge_port(port, str(exc))
+        # Do NOT unlink PORT_FILE on timeouts or transient socket errors —
+        # the AgentBridge daemon may still be alive and just busy.
+        _invalidate_bridge_port(port, str(exc), remove_file=False)
         return None
 
 
@@ -314,7 +319,7 @@ def _capture_screenshot(args: dict[str, Any]) -> dict[str, Any]:
             "max_width": args.get("max_width", 1440),
             "save_path": save_path,
         },
-        timeout=8.0,
+        timeout=10.0,
     )
     if res is not None and res.get("ok"):
         png_bytes = Path(res["saved_path"]).read_bytes()
@@ -385,7 +390,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _capture_screenshot(args)
     if name == "mouse_move":
         x, y = int(args["x"]), int(args["y"])
-        res = _bridge_call({"cmd": "move_cursor", "x": x, "y": y, "move_physical": True}, timeout=1.5)
+        res = _bridge_call({"cmd": "move_cursor", "x": x, "y": y, "move_physical": True}, timeout=3.0)
         if res is not None and res.get("ok"):
             return _text_result({"ok": True, "pos": [x, y], "bridge": True})
         wb.move_pointer(x, y)
@@ -394,7 +399,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         x, y = int(args["x"]), int(args["y"])
         btn = str(args.get("button", "left"))
         clicks = int(args.get("clicks", 1))
-        res = _bridge_call({"cmd": "mouse_click", "x": x, "y": y, "button": btn, "clicks": clicks}, timeout=1.5)
+        res = _bridge_call({"cmd": "mouse_click", "x": x, "y": y, "button": btn, "clicks": clicks}, timeout=5.0)
         if res is not None and res.get("ok"):
             res["bridge"] = True
             return _text_result(res)
@@ -404,7 +409,7 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         x1, y1 = int(args["x1"]), int(args["y1"])
         x2, y2 = int(args["x2"]), int(args["y2"])
         btn = str(args.get("button", "left"))
-        res = _bridge_call({"cmd": "mouse_drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "button": btn}, timeout=2.0)
+        res = _bridge_call({"cmd": "mouse_drag", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "button": btn}, timeout=6.0)
         if res is not None and res.get("ok"):
             res["bridge"] = True
             return _text_result(res)
@@ -414,14 +419,14 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         x, y = int(args["x"]), int(args["y"])
         dy = int(args.get("dy", 0))
         dx = int(args.get("dx", 0))
-        res = _bridge_call({"cmd": "mouse_scroll", "x": x, "y": y, "dy": dy, "dx": dx}, timeout=1.5)
+        res = _bridge_call({"cmd": "mouse_scroll", "x": x, "y": y, "dy": dy, "dx": dx}, timeout=5.0)
         if res is not None and res.get("ok"):
             res["bridge"] = True
             return _text_result(res)
         wb.scroll_pointer(x, y, dy, dx=dx)
         return _text_result({"ok": True, "bridge": False, "fallback": "backend"})
     if name == "bridge_status":
-        res = _bridge_call({"cmd": "status"}, timeout=1.5)
+        res = _bridge_call({"cmd": "status"}, timeout=3.0)
         if res is not None and res.get("ok"):
             return _text_result({"ok": True, "bridge": True, "port": _CACHED_PORT, "status": res.get("status")})
         return _text_result({"ok": True, "bridge": False, "port_file": str(PORT_FILE), "port_file_exists": PORT_FILE.exists()})
@@ -483,7 +488,10 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return _text_result({"ok": True, "region": {"x": rx, "y": ry, "w": rw, "h": rh}, "count": len(matches), "matches": matches})
     if name == "batch_actions":
         steps = list(args.get("actions") or [])[:30]
-        step_delay = max(0, min(1000, int(args.get("delay_ms", 40)))) / 1000.0
+        raw_delay = args.get("delay_ms")
+        if raw_delay is None:
+            raw_delay = agent_config.load_config().get("batch_delay_ms", 40)
+        step_delay = max(0, min(1000, int(raw_delay))) / 1000.0
         results: list[dict[str, Any]] = []
         for idx, step in enumerate(steps):
             sub_tool = str(step.get("tool") or "")
